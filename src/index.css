@@ -182,6 +182,18 @@ textarea {
   user-select: text;
 }
 
+textarea.text-input {
+  min-height: 84px;
+  line-height: 1.4;
+  flex-shrink: 0;
+  overflow-y: auto;
+  resize: vertical;
+}
+
+textarea.text-input:focus::placeholder {
+  color: transparent;
+}
+
 input[type='color'] {
   width: 100%;
   height: 28px;
@@ -526,6 +538,13 @@ input[type='range'] {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.row-size {
+  display: grid;
+  grid-template-columns: 1fr 64px;
+  gap: 8px;
+  align-items: center;
 }
 
 .toggle-row {

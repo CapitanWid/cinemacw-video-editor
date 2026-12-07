@@ -291,7 +291,7 @@ export const App: React.FC = () => {
     const newSub: SubtitleItem = {
       id: uid('sub'),
       trackId: targetSubTrack.id,
-      text: 'Nuevo texto',
+      text: '',
       startTime: currentTime,
       duration: 3,
       style: { ...DEFAULT_TEXT_STYLE },

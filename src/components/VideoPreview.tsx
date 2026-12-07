@@ -424,7 +424,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           <div className="subtitle-overlay-layer">
             {activeSubtitles.map((sub) => {
               const st = sub.style;
-              const fontSizePx = Math.max(10, Math.round(st.fontSize * previewScale));
+              const fontSizePx = Math.max(6, Math.round(st.fontSize * previewScale));
               const strokePx = Math.max(0, st.outlineWidth * previewScale);
               const text = st.uppercase ? sub.text.toUpperCase() : sub.text;
 
@@ -436,6 +436,23 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                   : { bottom: `${st.marginV}%`, transform: 'translateX(-50%)' };
 
               const hasBg = st.backgroundOpacity > 0.02;
+
+              // Simular contorno nítido igual que libass usando textShadow multidireccional
+              const shadows: string[] = [];
+              if (!hasBg && strokePx > 0.2) {
+                const r = Math.max(1, Math.round(strokePx));
+                const offsets = [
+                  [-r, -r], [0, -r], [r, -r],
+                  [-r, 0],           [r, 0],
+                  [-r, r],  [0, r],  [r, r],
+                ];
+                offsets.forEach(([ox, oy]) => {
+                  shadows.push(`${ox}px ${oy}px 0 ${st.outlineColor}`);
+                });
+              }
+              if (!hasBg && st.shadowBlur > 0) {
+                shadows.push(`0 2px ${Math.max(2, Math.round(st.shadowBlur * previewScale))}px ${st.shadowColor}`);
+              }
 
               return (
                 <div
@@ -454,12 +471,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                       ? `${Math.round(6 * previewScale + 2)}px ${Math.round(14 * previewScale + 4)}px`
                       : '2px 6px',
                     borderRadius: hasBg ? `${Math.round(8 * previewScale + 2)}px` : '0px',
-                    WebkitTextStroke: !hasBg && strokePx > 0 ? `${strokePx}px ${st.outlineColor}` : undefined,
-                    paintOrder: 'stroke fill',
-                    textShadow:
-                      !hasBg && st.shadowBlur > 0
-                        ? `0 2px ${Math.max(2, Math.round(st.shadowBlur * previewScale))}px ${st.shadowColor}`
-                        : undefined,
+                    textShadow: shadows.length > 0 ? shadows.join(', ') : undefined,
                   }}
                 >
                   {text}

@@ -388,7 +388,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                 );
                               }}
                             />
-                            <span className="tl-clip-text">{sub.text || '(Texto vacío)'}</span>
+                            <span className="tl-clip-text">{sub.text || '(Ingresar texto)'}</span>
                             <div
                               className="trim-handle right"
                               onMouseDown={(e) => {

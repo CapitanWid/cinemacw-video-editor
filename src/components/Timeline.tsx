@@ -104,9 +104,29 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     const deltaSec = (e.clientX - d.startX) / pxPerSec;
 
+    // Detectar pista compatible bajo el cursor vertical al mover
+    let targetTrackId: string | undefined;
+    if (d.mode === 'move' && lanesRef.current) {
+      const laneEls = lanesRef.current.querySelectorAll<HTMLElement>('[data-track-id]');
+      laneEls.forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          const tId = el.dataset.trackId;
+          const tType = el.dataset.trackType;
+          if (tId && tType === d.kind) {
+            targetTrackId = tId;
+          }
+        }
+      });
+      setDragOverTrackId(targetTrackId ?? null);
+    }
+
     if (d.kind === 'subtitle' && d.id) {
       if (d.mode === 'move') {
-        onUpdateSubtitle(d.id, { startTime: Math.max(0, d.origStart + deltaSec) });
+        onUpdateSubtitle(d.id, {
+          startTime: Math.max(0, d.origStart + deltaSec),
+          ...(targetTrackId ? { trackId: targetTrackId } : {}),
+        });
       } else if (d.mode === 'trim-left') {
         const clampedDelta = Math.min(deltaSec, d.origDuration - 0.2);
         const newStart = Math.max(0, d.origStart + clampedDelta);
@@ -125,7 +145,10 @@ export const Timeline: React.FC<TimelineProps> = ({
     if (!d.id) return;
 
     if (d.mode === 'move') {
-      updateClip(d.id, { startTime: Math.max(0, d.origStart + deltaSec) });
+      updateClip(d.id, {
+        startTime: Math.max(0, d.origStart + deltaSec),
+        ...(targetTrackId ? { trackId: targetTrackId } : {}),
+      });
     } else if (d.mode === 'trim-left') {
       const minDelta = Math.max(-d.origSourceStart, -d.origStart);
       const maxDelta = d.origDuration - 0.2;
@@ -144,6 +167,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const stopDrag = () => {
     dragRef.current = null;
+    setDragOverTrackId(null);
     window.removeEventListener('mousemove', handleMouseMove);
     window.removeEventListener('mouseup', stopDrag);
   };
@@ -329,6 +353,8 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <div
                   key={track.id}
+                  data-track-id={track.id}
+                  data-track-type={track.type}
                   className={`track-lane ${track.type}-lane ${isDropTarget ? 'lane-drop-hover' : ''}`}
                   onDragOver={(e) => {
                     if (e.dataTransfer.types.includes('application/x-cinemacw-media')) {

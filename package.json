@@ -1,0 +1,43 @@
+{
+  "name": "cinemacw",
+  "version": "1.0.0",
+  "description": "Editor de video para Windows con pistas de video/audio, formato vertical/horizontal, Whisper local y estilos de subtítulos",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && tsc -p tsconfig.electron.json && electron .\"",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "vite build && tsc -p tsconfig.electron.json",
+    "package": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "com.cinemacw.editor",
+    "productName": "CinemaCW",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "scripts/**/*"
+    ],
+    "win": {
+      "target": "nsis"
+    }
+  }
+}

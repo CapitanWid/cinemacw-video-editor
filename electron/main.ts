@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
-import { execFile, spawn } from 'child_process';
+import { ChildProcess, execFile, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -10,6 +10,8 @@ import type { ExportRequest, MediaItem, TimelineWhisperOptions, WhisperOptions }
 const execFileAsync = promisify(execFile);
 
 let mainWindow: BrowserWindow | null = null;
+let activeWhisperProc: ChildProcess | null = null;
+let whisperCancelled = false;
 
 function buildSpanishMenu() {
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -250,17 +252,23 @@ function executeWhisperScript(
   filePath: string,
   model: WhisperOptions['model'],
   language: WhisperOptions['language']
-): Promise<{ language: string; segments: Array<{ start: number; end: number; text: string }> }> {
+): Promise<{ language: string; segments: Array<{ start: number; end: number; text: string }>; cancelled?: boolean }> {
   const scriptPath = app.isPackaged
     ? path.join(process.resourcesPath, 'scripts', 'transcribe_whisper.py')
     : path.join(__dirname, '..', '..', 'scripts', 'transcribe_whisper.py');
 
   return new Promise((resolve, reject) => {
+    if (whisperCancelled) {
+      resolve({ language: '', segments: [], cancelled: true });
+      return;
+    }
+
     const proc = spawn(
       'python',
       [scriptPath, '--input', filePath, '--model', model, '--language', language],
       { windowsHide: true }
     );
+    activeWhisperProc = proc;
 
     let stdout = '';
     let stderr = '';
@@ -288,8 +296,21 @@ function executeWhisperScript(
         });
     });
 
-    proc.on('error', (err) => reject(err));
+    proc.on('error', (err) => {
+      activeWhisperProc = null;
+      if (whisperCancelled) {
+        resolve({ language: '', segments: [], cancelled: true });
+      } else {
+        reject(err);
+      }
+    });
+
     proc.on('close', (code) => {
+      activeWhisperProc = null;
+      if (whisperCancelled) {
+        resolve({ language: '', segments: [], cancelled: true });
+        return;
+      }
       if (code !== 0) {
         reject(new Error(`Whisper falló (código ${code}): ${stderr.slice(-1000)}`));
         return;
@@ -304,17 +325,34 @@ function executeWhisperScript(
   });
 }
 
+ipcMain.handle('whisper:cancel', async () => {
+  whisperCancelled = true;
+  if (activeWhisperProc && activeWhisperProc.pid) {
+    try {
+      spawn('taskkill', ['/pid', String(activeWhisperProc.pid), '/T', '/F'], { windowsHide: true });
+    } catch {
+      activeWhisperProc.kill();
+    }
+    activeWhisperProc = null;
+  }
+});
+
 ipcMain.handle('whisper:transcribe', async (_evt, opts: WhisperOptions) => {
+  whisperCancelled = false;
   return executeWhisperScript(opts.filePath, opts.model, opts.language);
 });
 
 ipcMain.handle('whisper:transcribeTimeline', async (_evt, opts: TimelineWhisperOptions) => {
+  whisperCancelled = false;
   const tmpWav = path.join(os.tmpdir(), `cinemacw_whisper_tl_${Date.now()}.wav`);
   try {
     if (mainWindow) {
       mainWindow.webContents.send('whisper:status', 'Mezclando audio de la línea de tiempo...');
     }
     const hasAudio = await renderTimelineAudioWav(opts.videoClips, opts.audioClips, tmpWav);
+    if (whisperCancelled) {
+      return { language: '', segments: [], cancelled: true };
+    }
     if (!hasAudio) {
       return { language: 'none', segments: [] };
     }

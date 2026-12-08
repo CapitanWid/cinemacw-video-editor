@@ -14,11 +14,8 @@ import {
 } from 'lucide-react';
 import type { AudioClip, MediaItem, SubtitleItem, Track, TrackType, VideoClip } from '../types/editor';
 
-export type SelectedTarget =
-  | { kind: 'video'; id: string }
-  | { kind: 'audio'; id: string }
-  | { kind: 'subtitle'; id: string }
-  | null;
+export type SelectedItemRef = { kind: 'video' | 'audio' | 'subtitle'; id: string };
+export type SelectedTarget = SelectedItemRef | null;
 
 interface TimelineProps {
   currentTime: number;
@@ -29,32 +26,44 @@ interface TimelineProps {
   audioClips: AudioClip[];
   subtitles: SubtitleItem[];
   selected: SelectedTarget;
+  multiSelected: SelectedItemRef[];
   onSeek: (t: number) => void;
   onSelect: (target: SelectedTarget) => void;
+  onMultiSelect: (items: SelectedItemRef[]) => void;
   onAddText: () => void;
   onAddTrack: (type: TrackType) => void;
   onMoveTrack: (trackId: string, direction: 'up' | 'down') => void;
   onRemoveTrack: (trackId: string) => void;
   onDropMediaOnTrack: (item: MediaItem, trackId: string, startTime: number) => void;
-  onAutoSubtitlesTimeline: () => void;
-  whisperBusy: boolean;
-  whisperStatus: string;
+  onOpenWhisperModal: () => void;
   onSplitSelected: () => void;
   onDeleteSelected: () => void;
   onUpdateVideoClip: (id: string, patch: Partial<VideoClip>) => void;
   onUpdateAudioClip: (id: string, patch: Partial<AudioClip>) => void;
   onUpdateSubtitle: (id: string, patch: Partial<SubtitleItem>) => void;
+  onMoveGroup: (updates: Array<{ kind: 'video' | 'audio' | 'subtitle'; id: string; startTime: number }>) => void;
 }
 
+type GroupOrigPos = { kind: 'video' | 'audio' | 'subtitle'; id: string; origStart: number };
+
 type DragState = {
-  kind: 'video' | 'audio' | 'subtitle' | 'playhead';
+  kind: 'video' | 'audio' | 'subtitle' | 'playhead' | 'marquee';
   id?: string;
-  mode: 'move' | 'trim-left' | 'trim-right' | 'scrub';
+  mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee';
   startX: number;
+  startY: number;
   origStart: number;
   origDuration: number;
   origSourceStart: number;
   maxDuration: number;
+  groupItems?: GroupOrigPos[];
+};
+
+type MarqueeRect = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 };
 
 export const Timeline: React.FC<TimelineProps> = ({
@@ -66,34 +75,57 @@ export const Timeline: React.FC<TimelineProps> = ({
   audioClips,
   subtitles,
   selected,
+  multiSelected,
   onSeek,
   onSelect,
+  onMultiSelect,
   onAddText,
   onAddTrack,
   onMoveTrack,
   onRemoveTrack,
   onDropMediaOnTrack,
-  onAutoSubtitlesTimeline,
-  whisperBusy,
-  whisperStatus,
+  onOpenWhisperModal,
   onSplitSelected,
   onDeleteSelected,
   onUpdateVideoClip,
   onUpdateAudioClip,
   onUpdateSubtitle,
+  onMoveGroup,
 }) => {
   const [pxPerSec, setPxPerSec] = useState(48);
   const [newTrackType, setNewTrackType] = useState<TrackType>('video');
   const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
 
   const timelineSeconds = Math.max(30, Math.ceil(totalDuration + 10));
   const timelineWidth = timelineSeconds * pxPerSec;
 
+  const isItemSelected = (kind: 'video' | 'audio' | 'subtitle', id: string) => {
+    if (selected?.kind === kind && selected.id === id) return true;
+    return multiSelected.some((m) => m.kind === kind && m.id === id);
+  };
+
   const handleMouseMove = (e: MouseEvent) => {
     const d = dragRef.current;
     if (!d) return;
+
+    if (d.mode === 'marquee' && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const x1 = d.startX - rect.left;
+      const y1 = d.startY - rect.top;
+      const x2 = e.clientX - rect.left;
+      const y2 = e.clientY - rect.top;
+      setMarquee({
+        left: Math.min(x1, x2),
+        top: Math.min(y1, y2),
+        width: Math.abs(x2 - x1),
+        height: Math.abs(y2 - y1),
+      });
+      return;
+    }
 
     if (d.mode === 'scrub' && lanesRef.current) {
       const rect = lanesRef.current.getBoundingClientRect();
@@ -104,7 +136,21 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     const deltaSec = (e.clientX - d.startX) / pxPerSec;
 
-    // Detectar pista compatible bajo el cursor vertical al mover
+    // Movimiento masivo horizontal de todos los clips seleccionados
+    if (d.mode === 'move' && d.groupItems && d.groupItems.length > 1) {
+      const minOrig = Math.min(...d.groupItems.map((g) => g.origStart));
+      const clampedDelta = Math.max(-minOrig, deltaSec);
+      onMoveGroup(
+        d.groupItems.map((g) => ({
+          kind: g.kind,
+          id: g.id,
+          startTime: Math.max(0, g.origStart + clampedDelta),
+        }))
+      );
+      return;
+    }
+
+    // Detectar pista compatible bajo el cursor vertical al mover un solo clip
     let targetTrackId: string | undefined;
     if (d.mode === 'move' && lanesRef.current) {
       const laneEls = lanesRef.current.querySelectorAll<HTMLElement>('[data-track-id]');
@@ -165,7 +211,59 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-  const stopDrag = () => {
+  const stopDrag = (e: MouseEvent) => {
+    const d = dragRef.current;
+    if (d?.mode === 'marquee' && canvasRef.current && lanesRef.current) {
+      const cRect = canvasRef.current.getBoundingClientRect();
+      const x1 = d.startX - cRect.left;
+      const y1 = d.startY - cRect.top;
+      const x2 = e.clientX - cRect.left;
+      const y2 = e.clientY - cRect.top;
+      const selLeft = Math.min(x1, x2);
+      const selRight = Math.max(x1, x2);
+      const selTop = Math.min(y1, y2);
+      const selBottom = Math.max(y1, y2);
+
+      const timeStart = selLeft / pxPerSec;
+      const timeEnd = selRight / pxPerSec;
+
+      const matchedTrackIds = new Set<string>();
+      const laneEls = lanesRef.current.querySelectorAll<HTMLElement>('[data-track-id]');
+      laneEls.forEach((el) => {
+        const lRect = el.getBoundingClientRect();
+        const relTop = lRect.top - cRect.top;
+        const relBottom = lRect.bottom - cRect.top;
+        if (relBottom >= selTop && relTop <= selBottom && el.dataset.trackId) {
+          matchedTrackIds.add(el.dataset.trackId);
+        }
+      });
+
+      const found: SelectedItemRef[] = [];
+      videoClips.forEach((c) => {
+        if (matchedTrackIds.has(c.trackId) && c.startTime + c.duration >= timeStart && c.startTime <= timeEnd) {
+          found.push({ kind: 'video', id: c.id });
+        }
+      });
+      audioClips.forEach((c) => {
+        if (matchedTrackIds.has(c.trackId) && c.startTime + c.duration >= timeStart && c.startTime <= timeEnd) {
+          found.push({ kind: 'audio', id: c.id });
+        }
+      });
+      subtitles.forEach((s) => {
+        if (matchedTrackIds.has(s.trackId) && s.startTime + s.duration >= timeStart && s.startTime <= timeEnd) {
+          found.push({ kind: 'subtitle', id: s.id });
+        }
+      });
+
+      onMultiSelect(found);
+      if (found.length === 1) {
+        onSelect(found[0]);
+      } else {
+        onSelect(null);
+      }
+      setMarquee(null);
+    }
+
     dragRef.current = null;
     setDragOverTrackId(null);
     window.removeEventListener('mousemove', handleMouseMove);
@@ -179,6 +277,95 @@ export const Timeline: React.FC<TimelineProps> = ({
     window.addEventListener('mouseup', stopDrag);
   };
 
+  const buildGroupOrigPositions = (): GroupOrigPos[] => {
+    return multiSelected
+      .map((item) => {
+        if (item.kind === 'video') {
+          const c = videoClips.find((v) => v.id === item.id);
+          return c ? { kind: 'video' as const, id: c.id, origStart: c.startTime } : null;
+        }
+        if (item.kind === 'audio') {
+          const c = audioClips.find((a) => a.id === item.id);
+          return c ? { kind: 'audio' as const, id: c.id, origStart: c.startTime } : null;
+        }
+        const s = subtitles.find((sb) => sb.id === item.id);
+        return s ? { kind: 'subtitle' as const, id: s.id, origStart: s.startTime } : null;
+      })
+      .filter((x): x is GroupOrigPos => x !== null);
+  };
+
+  const handleClipMouseDown = (
+    e: React.MouseEvent,
+    kind: 'video' | 'audio' | 'subtitle',
+    id: string,
+    origStart: number,
+    origDuration: number,
+    origSourceStart: number,
+    maxDuration: number
+  ) => {
+    if (e.shiftKey) {
+      // Shift + click/arrastrar inicia selección masiva de área
+      startDrag(
+        {
+          kind: 'marquee',
+          mode: 'marquee',
+          startX: e.clientX,
+          startY: e.clientY,
+          origStart: 0,
+          origDuration: 0,
+          origSourceStart: 0,
+          maxDuration: 0,
+        },
+        e
+      );
+      return;
+    }
+
+    const inGroup = multiSelected.length > 1 && multiSelected.some((m) => m.kind === kind && m.id === id);
+    if (!inGroup) {
+      if (multiSelected.length > 0) onMultiSelect([]);
+      onSelect({ kind, id });
+    }
+
+    startDrag(
+      {
+        kind,
+        id,
+        mode: 'move',
+        startX: e.clientX,
+        startY: e.clientY,
+        origStart,
+        origDuration,
+        origSourceStart,
+        maxDuration,
+        groupItems: inGroup ? buildGroupOrigPositions() : undefined,
+      },
+      e
+    );
+  };
+
+  const handleCanvasMouseDown = (e: React.MouseEvent) => {
+    if (e.shiftKey) {
+      startDrag(
+        {
+          kind: 'marquee',
+          mode: 'marquee',
+          startX: e.clientX,
+          startY: e.clientY,
+          origStart: 0,
+          origDuration: 0,
+          origSourceStart: 0,
+          maxDuration: 0,
+        },
+        e
+      );
+    } else {
+      // Al hacer clic vacío se desactiva la selección masiva
+      if (multiSelected.length > 0) onMultiSelect([]);
+      onSelect(null);
+    }
+  };
+
   const handleRulerMouseDown = (e: React.MouseEvent) => {
     if (!lanesRef.current) return;
     const rect = lanesRef.current.getBoundingClientRect();
@@ -189,6 +376,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         kind: 'playhead',
         mode: 'scrub',
         startX: e.clientX,
+        startY: e.clientY,
         origStart: 0,
         origDuration: 0,
         origSourceStart: 0,
@@ -206,7 +394,6 @@ export const Timeline: React.FC<TimelineProps> = ({
     const item = mediaItems.find((m) => m.id === mediaId);
     if (!item) return;
 
-    // Validar compatibilidad de tipo
     if (item.type === 'video' && track.type !== 'video') return;
     if (item.type === 'audio' && track.type !== 'audio') return;
 
@@ -222,6 +409,8 @@ export const Timeline: React.FC<TimelineProps> = ({
     ticks.push(s);
   }
 
+  const hasAnySelection = Boolean(selected) || multiSelected.length > 0;
+
   return (
     <section className="timeline-section">
       <div className="timeline-toolbar">
@@ -230,18 +419,10 @@ export const Timeline: React.FC<TimelineProps> = ({
             <Type size={14} /> + Añadir Texto
           </button>
           <button
-            className="btn btn-sm"
-            disabled={!selected}
-            onClick={onSplitSelected}
-            title="Dividir clip seleccionado en la posición del cursor"
-          >
-            <Scissors size={14} /> Dividir
-          </button>
-          <button
             className="btn btn-danger btn-sm"
-            disabled={!selected}
+            disabled={!hasAnySelection}
             onClick={onDeleteSelected}
-            title="Eliminar elemento seleccionado"
+            title="Eliminar elemento(s) seleccionado(s)"
           >
             <Trash2 size={14} /> Eliminar
           </button>
@@ -268,17 +449,35 @@ export const Timeline: React.FC<TimelineProps> = ({
 
           <button
             className="btn btn-sm btn-accent"
-            disabled={whisperBusy || (videoClips.length === 0 && audioClips.length === 0)}
-            onClick={onAutoSubtitlesTimeline}
-            title="Escanear todas las pistas activas (no silenciadas) de la línea de tiempo y generar subtítulos"
+            disabled={videoClips.length === 0 && audioClips.length === 0}
+            onClick={onOpenWhisperModal}
+            title="Abrir asistente de subtítulos automáticos con Whisper"
           >
-            <Sparkles size={13} />
-            {whisperBusy ? whisperStatus || 'Generando...' : 'Auto-Subtítulos'}
+            <Sparkles size={13} /> Auto-Subtítulos
           </button>
+
+          <button
+            className="btn btn-sm"
+            disabled={!selected}
+            onClick={onSplitSelected}
+            title="Dividir clip seleccionado en la posición del cursor"
+          >
+            <Scissors size={14} /> Dividir
+          </button>
+
+          {multiSelected.length > 1 && (
+            <span className="multi-badge">{multiSelected.length} seleccionados (arrastra para mover)</span>
+          )}
         </div>
 
         <div className="zoom-controls">
-          <ZoomOut size={14} />
+          <button
+            className="zoom-icon-btn"
+            onClick={() => setPxPerSec((p) => Math.max(20, Math.round(p * 0.9)))}
+            title="Alejar (-10%)"
+          >
+            <ZoomOut size={14} />
+          </button>
           <input
             type="range"
             min={20}
@@ -286,7 +485,13 @@ export const Timeline: React.FC<TimelineProps> = ({
             value={pxPerSec}
             onChange={(e) => setPxPerSec(Number(e.target.value))}
           />
-          <ZoomIn size={14} />
+          <button
+            className="zoom-icon-btn"
+            onClick={() => setPxPerSec((p) => Math.min(120, Math.round(p * 1.1)))}
+            title="Acercar (+10%)"
+          >
+            <ZoomIn size={14} />
+          </button>
         </div>
       </div>
 
@@ -339,7 +544,12 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
 
         <div className="timeline-lanes-scroll" ref={lanesRef}>
-          <div className="timeline-lanes-canvas" style={{ width: `${timelineWidth}px` }}>
+          <div
+            ref={canvasRef}
+            className="timeline-lanes-canvas"
+            style={{ width: `${timelineWidth}px` }}
+            onMouseDown={handleCanvasMouseDown}
+          >
             <div className="timeline-ruler" onMouseDown={handleRulerMouseDown}>
               {ticks.map((s) => (
                 <div key={s} className="ruler-tick" style={{ left: `${s * pxPerSec}px` }}>
@@ -369,7 +579,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     subtitles
                       .filter((s) => s.trackId === track.id)
                       .map((sub) => {
-                        const isSel = selected?.kind === 'subtitle' && selected.id === sub.id;
+                        const isSel = isItemSelected('subtitle', sub.id);
                         return (
                           <div
                             key={sub.id}
@@ -378,26 +588,14 @@ export const Timeline: React.FC<TimelineProps> = ({
                               left: `${sub.startTime * pxPerSec}px`,
                               width: `${Math.max(18, sub.duration * pxPerSec)}px`,
                             }}
-                            onMouseDown={(e) => {
-                              onSelect({ kind: 'subtitle', id: sub.id });
-                              startDrag(
-                                {
-                                  kind: 'subtitle',
-                                  id: sub.id,
-                                  mode: 'move',
-                                  startX: e.clientX,
-                                  origStart: sub.startTime,
-                                  origDuration: sub.duration,
-                                  origSourceStart: 0,
-                                  maxDuration: 9999,
-                                },
-                                e
-                              );
-                            }}
+                            onMouseDown={(e) =>
+                              handleClipMouseDown(e, 'subtitle', sub.id, sub.startTime, sub.duration, 0, 9999)
+                            }
                           >
                             <div
                               className="trim-handle left"
                               onMouseDown={(e) => {
+                                onMultiSelect([]);
                                 onSelect({ kind: 'subtitle', id: sub.id });
                                 startDrag(
                                   {
@@ -405,6 +603,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     id: sub.id,
                                     mode: 'trim-left',
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStart: sub.startTime,
                                     origDuration: sub.duration,
                                     origSourceStart: 0,
@@ -418,6 +617,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                             <div
                               className="trim-handle right"
                               onMouseDown={(e) => {
+                                onMultiSelect([]);
                                 onSelect({ kind: 'subtitle', id: sub.id });
                                 startDrag(
                                   {
@@ -425,6 +625,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     id: sub.id,
                                     mode: 'trim-right',
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStart: sub.startTime,
                                     origDuration: sub.duration,
                                     origSourceStart: 0,
@@ -442,7 +643,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     videoClips
                       .filter((c) => c.trackId === track.id)
                       .map((clip) => {
-                        const isSel = selected?.kind === 'video' && selected.id === clip.id;
+                        const isSel = isItemSelected('video', clip.id);
                         return (
                           <div
                             key={clip.id}
@@ -451,26 +652,22 @@ export const Timeline: React.FC<TimelineProps> = ({
                               left: `${clip.startTime * pxPerSec}px`,
                               width: `${Math.max(18, clip.duration * pxPerSec)}px`,
                             }}
-                            onMouseDown={(e) => {
-                              onSelect({ kind: 'video', id: clip.id });
-                              startDrag(
-                                {
-                                  kind: 'video',
-                                  id: clip.id,
-                                  mode: 'move',
-                                  startX: e.clientX,
-                                  origStart: clip.startTime,
-                                  origDuration: clip.duration,
-                                  origSourceStart: clip.sourceStart,
-                                  maxDuration: clip.maxDuration,
-                                },
-                                e
-                              );
-                            }}
+                            onMouseDown={(e) =>
+                              handleClipMouseDown(
+                                e,
+                                'video',
+                                clip.id,
+                                clip.startTime,
+                                clip.duration,
+                                clip.sourceStart,
+                                clip.maxDuration
+                              )
+                            }
                           >
                             <div
                               className="trim-handle left"
                               onMouseDown={(e) => {
+                                onMultiSelect([]);
                                 onSelect({ kind: 'video', id: clip.id });
                                 startDrag(
                                   {
@@ -478,6 +675,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     id: clip.id,
                                     mode: 'trim-left',
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStart: clip.startTime,
                                     origDuration: clip.duration,
                                     origSourceStart: clip.sourceStart,
@@ -502,6 +700,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                             <div
                               className="trim-handle right"
                               onMouseDown={(e) => {
+                                onMultiSelect([]);
                                 onSelect({ kind: 'video', id: clip.id });
                                 startDrag(
                                   {
@@ -509,6 +708,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     id: clip.id,
                                     mode: 'trim-right',
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStart: clip.startTime,
                                     origDuration: clip.duration,
                                     origSourceStart: clip.sourceStart,
@@ -526,7 +726,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     audioClips
                       .filter((c) => c.trackId === track.id)
                       .map((clip) => {
-                        const isSel = selected?.kind === 'audio' && selected.id === clip.id;
+                        const isSel = isItemSelected('audio', clip.id);
                         return (
                           <div
                             key={clip.id}
@@ -535,26 +735,22 @@ export const Timeline: React.FC<TimelineProps> = ({
                               left: `${clip.startTime * pxPerSec}px`,
                               width: `${Math.max(18, clip.duration * pxPerSec)}px`,
                             }}
-                            onMouseDown={(e) => {
-                              onSelect({ kind: 'audio', id: clip.id });
-                              startDrag(
-                                {
-                                  kind: 'audio',
-                                  id: clip.id,
-                                  mode: 'move',
-                                  startX: e.clientX,
-                                  origStart: clip.startTime,
-                                  origDuration: clip.duration,
-                                  origSourceStart: clip.sourceStart,
-                                  maxDuration: clip.maxDuration,
-                                },
-                                e
-                              );
-                            }}
+                            onMouseDown={(e) =>
+                              handleClipMouseDown(
+                                e,
+                                'audio',
+                                clip.id,
+                                clip.startTime,
+                                clip.duration,
+                                clip.sourceStart,
+                                clip.maxDuration
+                              )
+                            }
                           >
                             <div
                               className="trim-handle left"
                               onMouseDown={(e) => {
+                                onMultiSelect([]);
                                 onSelect({ kind: 'audio', id: clip.id });
                                 startDrag(
                                   {
@@ -562,6 +758,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     id: clip.id,
                                     mode: 'trim-left',
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStart: clip.startTime,
                                     origDuration: clip.duration,
                                     origSourceStart: clip.sourceStart,
@@ -586,6 +783,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                             <div
                               className="trim-handle right"
                               onMouseDown={(e) => {
+                                onMultiSelect([]);
                                 onSelect({ kind: 'audio', id: clip.id });
                                 startDrag(
                                   {
@@ -593,6 +791,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     id: clip.id,
                                     mode: 'trim-right',
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStart: clip.startTime,
                                     origDuration: clip.duration,
                                     origSourceStart: clip.sourceStart,
@@ -608,6 +807,18 @@ export const Timeline: React.FC<TimelineProps> = ({
                 </div>
               );
             })}
+
+            {marquee && (
+              <div
+                className="marquee-box"
+                style={{
+                  left: `${marquee.left}px`,
+                  top: `${marquee.top}px`,
+                  width: `${marquee.width}px`,
+                  height: `${marquee.height}px`,
+                }}
+              />
+            )}
 
             <div className="playhead" style={{ left: `${currentTime * pxPerSec}px` }}>
               <div className="playhead-cap" />

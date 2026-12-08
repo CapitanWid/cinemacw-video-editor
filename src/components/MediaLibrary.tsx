@@ -1,24 +1,13 @@
 import React, { useState } from 'react';
-import { Download, Film, Music, Plus, Sparkles } from 'lucide-react';
-import type { MediaItem, Track, WhisperOptions } from '../types/editor';
+import { Download, Film, Music, Plus } from 'lucide-react';
+import type { MediaItem, Track } from '../types/editor';
 
 interface MediaLibraryProps {
   mediaItems: MediaItem[];
   tracks: Track[];
-  whisperModel: WhisperOptions['model'];
-  whisperLang: WhisperOptions['language'];
-  onChangeWhisperModel: (m: WhisperOptions['model']) => void;
-  onChangeWhisperLang: (l: WhisperOptions['language']) => void;
   onImport: () => void;
   onImportPaths: (paths: string[]) => void;
   onAddToTrack: (item: MediaItem, trackId: string, startTime?: number) => void;
-  onTranscribeWhisper: (
-    item: MediaItem,
-    model: WhisperOptions['model'],
-    language: WhisperOptions['language']
-  ) => void;
-  whisperBusy: boolean;
-  whisperStatus: string;
 }
 
 function formatDuration(sec: number): string {
@@ -30,16 +19,9 @@ function formatDuration(sec: number): string {
 export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   mediaItems,
   tracks,
-  whisperModel,
-  whisperLang,
-  onChangeWhisperModel,
-  onChangeWhisperLang,
   onImport,
   onImportPaths,
   onAddToTrack,
-  onTranscribeWhisper,
-  whisperBusy,
-  whisperStatus,
 }) => {
   const [dragOverFile, setDragOverFile] = useState(false);
 
@@ -79,34 +61,6 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
         <button className="btn btn-primary btn-sm" onClick={onImport}>
           <Download size={14} /> Importar
         </button>
-      </div>
-
-      <div className="whisper-config">
-        <div className="whisper-config-title">
-          <Sparkles size={13} /> Whisper Local
-        </div>
-        <div className="whisper-selects">
-          <select
-            value={whisperModel}
-            onChange={(e) => onChangeWhisperModel(e.target.value as WhisperOptions['model'])}
-            title="Modelo de Whisper"
-          >
-            <option value="tiny">Ligero (rápido)</option>
-            <option value="base">Básico</option>
-            <option value="small">Pequeño (recomendado)</option>
-            <option value="medium">Mediano (preciso)</option>
-          </select>
-          <select
-            value={whisperLang}
-            onChange={(e) => onChangeWhisperLang(e.target.value as WhisperOptions['language'])}
-            title="Idioma del audio"
-          >
-            <option value="es">Español</option>
-            <option value="en">Inglés</option>
-            <option value="auto">Automático</option>
-          </select>
-        </div>
-        {whisperBusy && <div className="whisper-status">{whisperStatus || 'Transcribiendo...'}</div>}
       </div>
 
       <div className="media-list">
@@ -162,16 +116,6 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                       <Plus size={11} /> {t.name}
                     </button>
                   ))}
-                  {(item.type === 'audio' || item.hasAudio) && (
-                    <button
-                      className="btn btn-xs btn-accent"
-                      disabled={whisperBusy}
-                      onClick={() => onTranscribeWhisper(item, whisperModel, whisperLang)}
-                      title="Generar subtítulos automáticos con Whisper local"
-                    >
-                      <Sparkles size={11} /> Subtítulos
-                    </button>
-                  )}
                 </div>
               </div>
             );

@@ -3,8 +3,9 @@ import { Film, Upload } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
 import { StyleInspector } from './components/StyleInspector';
-import { SelectedTarget, Timeline } from './components/Timeline';
+import { SelectedItemRef, SelectedTarget, Timeline } from './components/Timeline';
 import { VideoPreview } from './components/VideoPreview';
+import { WhisperModal } from './components/WhisperModal';
 import type {
   AspectRatio,
   AudioClip,
@@ -43,11 +44,13 @@ export const App: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [selected, setSelected] = useState<SelectedTarget>(null);
+  const [multiSelected, setMultiSelected] = useState<SelectedItemRef[]>([]);
 
   const [whisperModel, setWhisperModel] = useState<WhisperOptions['model']>('small');
   const [whisperLang, setWhisperLang] = useState<WhisperOptions['language']>('es');
   const [whisperBusy, setWhisperBusy] = useState(false);
   const [whisperStatus, setWhisperStatus] = useState('');
+  const [showWhisperModal, setShowWhisperModal] = useState(false);
 
   const [showExport, setShowExport] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -187,62 +190,10 @@ export const App: React.FC = () => {
     setSubtitles((prev) => prev.filter((s) => s.trackId !== trackId));
   };
 
-  const handleTranscribeWhisper = async (
-    item: MediaItem,
-    model: WhisperOptions['model'],
-    language: WhisperOptions['language']
-  ) => {
+  const handleAutoSubtitlesTimeline = async (): Promise<number | null> => {
     const targetSubTrack = tracks.find((t) => t.type === 'subtitle');
     if (!targetSubTrack) {
-      alert('Agrega al menos una pista de Texto para generar subtítulos.');
-      return;
-    }
-
-    setWhisperBusy(true);
-    setWhisperStatus('Iniciando Whisper local...');
-    try {
-      const res = await window.electronAPI.runWhisper({
-        filePath: item.path,
-        model,
-        language,
-      });
-      if (!res.segments || res.segments.length === 0) {
-        alert('Whisper no detectó voz en este archivo.');
-        return;
-      }
-      const placed =
-        videoClips.find((c) => c.mediaId === item.id) ||
-        audioClips.find((c) => c.mediaId === item.id);
-      const offset = placed ? placed.startTime - placed.sourceStart : 0;
-
-      const generated: SubtitleItem[] = res.segments
-        .map((seg) => ({
-          id: uid('sub'),
-          trackId: targetSubTrack.id,
-          text: seg.text,
-          startTime: Math.max(0, seg.start + offset),
-          duration: Math.max(0.4, seg.end - seg.start),
-          style: { ...DEFAULT_TEXT_STYLE },
-        }))
-        .filter((s) => s.duration >= 0.2);
-
-      setSubtitles((prev) => [...prev, ...generated]);
-      if (generated.length > 0) {
-        setSelected({ kind: 'subtitle', id: generated[0].id });
-      }
-    } catch (err) {
-      alert(`Error en Whisper: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setWhisperBusy(false);
-      setWhisperStatus('');
-    }
-  };
-
-  const handleAutoSubtitlesTimeline = async () => {
-    const targetSubTrack = tracks.find((t) => t.type === 'subtitle');
-    if (!targetSubTrack) {
-      alert('Agrega al menos una pista de Texto para generar subtítulos.');
-      return;
+      throw new Error('Agrega al menos una pista de Texto para generar subtítulos.');
     }
 
     setWhisperBusy(true);
@@ -254,9 +205,11 @@ export const App: React.FC = () => {
         model: whisperModel,
         language: whisperLang,
       });
+      if (res.cancelled) {
+        return null;
+      }
       if (!res.segments || res.segments.length === 0) {
-        alert('No se detectó voz en las pistas activas (no silenciadas) de la línea de tiempo.');
-        return;
+        return 0;
       }
 
       const generated: SubtitleItem[] = res.segments
@@ -274,12 +227,17 @@ export const App: React.FC = () => {
       if (generated.length > 0) {
         setSelected({ kind: 'subtitle', id: generated[0].id });
       }
-    } catch (err) {
-      alert(`Error en Whisper: ${err instanceof Error ? err.message : String(err)}`);
+      return generated.length;
     } finally {
       setWhisperBusy(false);
       setWhisperStatus('');
     }
+  };
+
+  const handleCancelWhisper = async () => {
+    await window.electronAPI.cancelWhisper();
+    setWhisperBusy(false);
+    setWhisperStatus('');
   };
 
   const handleAddText = () => {
@@ -357,6 +315,17 @@ export const App: React.FC = () => {
   }, [selected, currentTime, videoClips, audioClips, subtitles]);
 
   const handleDeleteSelected = useCallback(() => {
+    if (multiSelected.length > 0) {
+      const vidIds = new Set(multiSelected.filter((m) => m.kind === 'video').map((m) => m.id));
+      const audIds = new Set(multiSelected.filter((m) => m.kind === 'audio').map((m) => m.id));
+      const subIds = new Set(multiSelected.filter((m) => m.kind === 'subtitle').map((m) => m.id));
+      if (vidIds.size > 0) setVideoClips((prev) => prev.filter((c) => !vidIds.has(c.id)));
+      if (audIds.size > 0) setAudioClips((prev) => prev.filter((c) => !audIds.has(c.id)));
+      if (subIds.size > 0) setSubtitles((prev) => prev.filter((s) => !subIds.has(s.id)));
+      setMultiSelected([]);
+      setSelected(null);
+      return;
+    }
     if (!selected) return;
     if (selected.kind === 'video') {
       setVideoClips((prev) => prev.filter((c) => c.id !== selected.id));
@@ -366,7 +335,36 @@ export const App: React.FC = () => {
       setSubtitles((prev) => prev.filter((s) => s.id !== selected.id));
     }
     setSelected(null);
-  }, [selected]);
+  }, [selected, multiSelected]);
+
+  const handleMoveGroup = useCallback(
+    (updates: Array<{ kind: 'video' | 'audio' | 'subtitle'; id: string; startTime: number }>) => {
+      const vidMap = new Map<string, number>();
+      const audMap = new Map<string, number>();
+      const subMap = new Map<string, number>();
+      updates.forEach((u) => {
+        if (u.kind === 'video') vidMap.set(u.id, u.startTime);
+        else if (u.kind === 'audio') audMap.set(u.id, u.startTime);
+        else subMap.set(u.id, u.startTime);
+      });
+      if (vidMap.size > 0) {
+        setVideoClips((prev) =>
+          prev.map((c) => (vidMap.has(c.id) ? { ...c, startTime: vidMap.get(c.id)! } : c))
+        );
+      }
+      if (audMap.size > 0) {
+        setAudioClips((prev) =>
+          prev.map((c) => (audMap.has(c.id) ? { ...c, startTime: audMap.get(c.id)! } : c))
+        );
+      }
+      if (subMap.size > 0) {
+        setSubtitles((prev) =>
+          prev.map((s) => (subMap.has(s.id) ? { ...s, startTime: subMap.get(s.id)! } : s))
+        );
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -446,16 +444,9 @@ export const App: React.FC = () => {
         <MediaLibrary
           mediaItems={mediaItems}
           tracks={tracks}
-          whisperModel={whisperModel}
-          whisperLang={whisperLang}
-          onChangeWhisperModel={setWhisperModel}
-          onChangeWhisperLang={setWhisperLang}
           onImport={handleImport}
           onImportPaths={handleImportPaths}
           onAddToTrack={handleAddToTrack}
-          onTranscribeWhisper={handleTranscribeWhisper}
-          whisperBusy={whisperBusy}
-          whisperStatus={whisperStatus}
         />
 
         <VideoPreview
@@ -516,19 +507,22 @@ export const App: React.FC = () => {
         audioClips={audioClips}
         subtitles={subtitles}
         selected={selected}
+        multiSelected={multiSelected}
         onSeek={(t) => {
           setIsPlaying(false);
           setCurrentTime(Math.max(0, t));
         }}
         onSelect={setSelected}
+        onMultiSelect={setMultiSelected}
         onAddText={handleAddText}
         onAddTrack={handleAddTrack}
         onMoveTrack={handleMoveTrack}
         onRemoveTrack={handleRemoveTrack}
         onDropMediaOnTrack={handleAddToTrack}
-        onAutoSubtitlesTimeline={handleAutoSubtitlesTimeline}
-        whisperBusy={whisperBusy}
-        whisperStatus={whisperStatus}
+        onOpenWhisperModal={() => {
+          setIsPlaying(false);
+          setShowWhisperModal(true);
+        }}
         onSplitSelected={handleSplitSelected}
         onDeleteSelected={handleDeleteSelected}
         onUpdateVideoClip={(id, patch) =>
@@ -540,7 +534,22 @@ export const App: React.FC = () => {
         onUpdateSubtitle={(id, patch) =>
           setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
         }
+        onMoveGroup={handleMoveGroup}
       />
+
+      {showWhisperModal && (
+        <WhisperModal
+          model={whisperModel}
+          language={whisperLang}
+          busy={whisperBusy}
+          status={whisperStatus}
+          onChangeModel={setWhisperModel}
+          onChangeLanguage={setWhisperLang}
+          onGenerate={handleAutoSubtitlesTimeline}
+          onCancelProcess={handleCancelWhisper}
+          onClose={() => setShowWhisperModal(false)}
+        />
+      )}
 
       {showExport && (
         <ExportModal

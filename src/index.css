@@ -182,6 +182,18 @@ textarea {
   user-select: text;
 }
 
+textarea.text-input {
+  min-height: 84px;
+  line-height: 1.4;
+  flex-shrink: 0;
+  overflow-y: auto;
+  resize: vertical;
+}
+
+textarea.text-input:focus::placeholder {
+  color: transparent;
+}
+
 input[type='color'] {
   width: 100%;
   height: 28px;
@@ -528,6 +540,13 @@ input[type='range'] {
   gap: 8px;
 }
 
+.row-size {
+  display: grid;
+  grid-template-columns: 1fr 64px;
+  gap: 8px;
+  align-items: center;
+}
+
 .toggle-row {
   display: flex;
   gap: 6px;
@@ -626,8 +645,43 @@ input[type='range'] {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 160px;
+  width: 175px;
   color: var(--text-muted);
+}
+
+.zoom-icon-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 4px;
+  padding: 3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zoom-icon-btn:hover {
+  color: var(--text);
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+
+.multi-badge {
+  font-size: 11px;
+  color: #e9d5ff;
+  background: rgba(168, 85, 247, 0.2);
+  border: 1px solid var(--accent);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.marquee-box {
+  position: absolute;
+  border: 1px dashed #60a5fa;
+  background: rgba(59, 130, 246, 0.18);
+  pointer-events: none;
+  z-index: 30;
 }
 
 .timeline-body {
@@ -970,4 +1024,53 @@ input[type='range'] {
   border-radius: 6px;
   font-size: 12px;
   white-space: pre-wrap;
+}
+
+.whisper-modal-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.mini-confirm-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(13, 17, 23, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 10;
+}
+
+.mini-confirm-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  width: 100%;
+  max-width: 320px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+}
+
+.mini-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.mini-confirm-text {
+  margin: 0 0 12px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.mini-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

@@ -15,7 +15,8 @@ export interface ElectronAPI {
   runWhisper: (opts: WhisperOptions) => Promise<{ language: string; segments: WhisperSegment[] }>;
   runWhisperTimeline: (
     opts: TimelineWhisperOptions
-  ) => Promise<{ language: string; segments: WhisperSegment[] }>;
+  ) => Promise<{ language: string; segments: WhisperSegment[]; cancelled?: boolean }>;
+  cancelWhisper: () => Promise<void>;
   onWhisperStatus: (cb: (msg: string) => void) => () => void;
   exportVideo: (req: ExportRequest) => Promise<string>;
   onExportProgress: (cb: (pct: number) => void) => () => void;
@@ -29,6 +30,7 @@ const api: ElectronAPI = {
   runWhisper: (opts: WhisperOptions) => ipcRenderer.invoke('whisper:transcribe', opts),
   runWhisperTimeline: (opts: TimelineWhisperOptions) =>
     ipcRenderer.invoke('whisper:transcribeTimeline', opts),
+  cancelWhisper: () => ipcRenderer.invoke('whisper:cancel'),
   onWhisperStatus: (cb: (msg: string) => void) => {
     const handler = (_: unknown, msg: string) => cb(msg);
     ipcRenderer.on('whisper:status', handler);

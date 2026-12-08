@@ -65,7 +65,8 @@ function generateAssContent(
   subtitles.forEach((sub, idx) => {
     const st: TextStyle = sub.style;
     const styleName = `S_${idx}`;
-    const fontSize = Math.max(14, Math.round(st.fontSize * scale));
+    // libass Fontsize mide la caja tipográfica completa (~0.72x de CSS font-size); * 1.38 iguala el tamaño visual del previsualizador
+    const fontSize = Math.max(14, Math.round(st.fontSize * scale * 1.38));
     const primary = hexToAssColor(st.textColor, 1);
     const hasBox = st.backgroundOpacity > 0.02;
     const outlineCol = hasBox

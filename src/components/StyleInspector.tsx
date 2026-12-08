@@ -38,10 +38,10 @@ export const StyleInspector: React.FC<StyleInspectorProps> = ({
           <label className="field-label">Texto del subtítulo</label>
           <textarea
             className="text-input"
-            rows={3}
+            rows={4}
             value={selectedSubtitle.text}
             onChange={(e) => onUpdateSubtitle(selectedSubtitle.id, { text: e.target.value })}
-            placeholder="Escribe aquí el texto..."
+            placeholder="Ingresar texto"
           />
 
           <div className="row-2">
@@ -106,32 +106,49 @@ export const StyleInspector: React.FC<StyleInspectorProps> = ({
           </div>
 
           <label className="field-label">Tipografía y Formato</label>
-          <div className="row-2">
-            <select
-              value={st.fontFamily}
-              onChange={(e) =>
-                onUpdateSubtitleStyle(selectedSubtitle.id, { fontFamily: e.target.value, presetId: 'custom' })
-              }
-            >
-              {AVAILABLE_FONTS.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              min={18}
-              max={120}
-              value={st.fontSize}
-              onChange={(e) =>
-                onUpdateSubtitleStyle(selectedSubtitle.id, {
-                  fontSize: Math.max(18, Math.min(120, Number(e.target.value) || 40)),
-                  presetId: 'custom',
-                })
-              }
-              title="Tamaño de fuente"
-            />
+          <select
+            value={st.fontFamily}
+            onChange={(e) =>
+              onUpdateSubtitleStyle(selectedSubtitle.id, { fontFamily: e.target.value, presetId: 'custom' })
+            }
+          >
+            {AVAILABLE_FONTS.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+
+          <div>
+            <label className="field-label">Tamaño de fuente: {st.fontSize}px</label>
+            <div className="row-size">
+              <input
+                type="range"
+                min={18}
+                max={160}
+                step={1}
+                value={st.fontSize}
+                onChange={(e) =>
+                  onUpdateSubtitleStyle(selectedSubtitle.id, {
+                    fontSize: Number(e.target.value),
+                    presetId: 'custom',
+                  })
+                }
+              />
+              <input
+                type="number"
+                min={18}
+                max={160}
+                value={st.fontSize}
+                onChange={(e) =>
+                  onUpdateSubtitleStyle(selectedSubtitle.id, {
+                    fontSize: Math.max(18, Math.min(160, Number(e.target.value) || 40)),
+                    presetId: 'custom',
+                  })
+                }
+                title="Tamaño de fuente"
+              />
+            </div>
           </div>
 
           <div className="toggle-row">

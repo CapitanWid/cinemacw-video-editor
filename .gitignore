@@ -40,6 +40,9 @@ env/
 *.tmp
 *.log
 
+# Documentación local privada
+comofunciona.md
+
 # Sistema operativo y editores
 .DS_Store
 Thumbs.db

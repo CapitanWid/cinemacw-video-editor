@@ -2,10 +2,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Film, Upload } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { StyleInspector } from './components/StyleInspector';
 import { SelectedItemRef, SelectedTarget, Timeline } from './components/Timeline';
 import { VideoPreview } from './components/VideoPreview';
 import { WhisperModal } from './components/WhisperModal';
+import {
+  getDefaultShortcuts,
+  loadShortcuts,
+  saveShortcuts,
+  type ShortcutActionId,
+  type ShortcutBinding,
+  type ShortcutMap,
+} from './config/shortcuts';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import type {
   AspectRatio,
   AudioClip,
@@ -56,6 +66,9 @@ export const App: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
 
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
+
   const totalDuration = useMemo(() => {
     const vMax = videoClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
     const aMax = audioClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
@@ -66,9 +79,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     const offWhisper = window.electronAPI.onWhisperStatus((msg) => setWhisperStatus(msg));
     const offExport = window.electronAPI.onExportProgress((pct) => setExportProgress(pct));
+    const offShortcuts = window.electronAPI.onOpenShortcuts(() => setShowShortcuts(true));
     return () => {
       offWhisper();
       offExport();
+      offShortcuts();
     };
   }, []);
 
@@ -366,20 +381,37 @@ export const App: React.FC = () => {
     []
   );
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setIsPlaying((p) => !p);
-      } else if (e.code === 'Delete') {
-        handleDeleteSelected();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleDeleteSelected]);
+  const shortcutHandlers = useMemo(
+    () => ({
+      playPause: () => setIsPlaying((p) => !p),
+      splitClip: handleSplitSelected,
+      deleteSelected: handleDeleteSelected,
+    }),
+    [handleSplitSelected, handleDeleteSelected]
+  );
+
+  useKeyboardShortcuts({
+    shortcuts,
+    handlers: shortcutHandlers,
+    disabled: showWhisperModal || showExport || showShortcuts,
+  });
+
+  const handleChangeShortcut = useCallback(
+    (actionId: ShortcutActionId, binding: ShortcutBinding) => {
+      setShortcuts((prev) => {
+        const next = { ...prev, [actionId]: binding };
+        saveShortcuts(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleResetShortcuts = useCallback(() => {
+    const defaults = getDefaultShortcuts();
+    setShortcuts(defaults);
+    saveShortcuts(defaults);
+  }, []);
 
   const selectedSubtitle =
     selected?.kind === 'subtitle'
@@ -559,6 +591,15 @@ export const App: React.FC = () => {
           onStartExport={handleStartExport}
           progress={exportProgress}
           exporting={exporting}
+        />
+      )}
+
+      {showShortcuts && (
+        <ShortcutsModal
+          shortcuts={shortcuts}
+          onChangeShortcut={handleChangeShortcut}
+          onResetDefaults={handleResetShortcuts}
+          onClose={() => setShowShortcuts(false)}
         />
       )}
     </div>

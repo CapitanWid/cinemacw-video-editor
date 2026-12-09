@@ -55,6 +55,17 @@ function buildSpanishMenu() {
       ],
     },
     {
+      label: 'Configuración',
+      submenu: [
+        {
+          label: 'Atajos de teclado...',
+          click: () => {
+            mainWindow?.webContents.send('menu:openShortcuts');
+          },
+        },
+      ],
+    },
+    {
       label: 'Ventana',
       submenu: [
         { label: 'Minimizar', role: 'minimize' },

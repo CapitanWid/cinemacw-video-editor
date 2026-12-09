@@ -20,6 +20,7 @@ export interface ElectronAPI {
   onWhisperStatus: (cb: (msg: string) => void) => () => void;
   exportVideo: (req: ExportRequest) => Promise<string>;
   onExportProgress: (cb: (pct: number) => void) => () => void;
+  onOpenShortcuts: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -41,6 +42,11 @@ const api: ElectronAPI = {
     const handler = (_: unknown, pct: number) => cb(pct);
     ipcRenderer.on('export:progress', handler);
     return () => ipcRenderer.removeListener('export:progress', handler);
+  },
+  onOpenShortcuts: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:openShortcuts', handler);
+    return () => ipcRenderer.removeListener('menu:openShortcuts', handler);
   },
 };
 

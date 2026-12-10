@@ -111,3 +111,22 @@ export interface TimelineWhisperOptions {
   model: 'tiny' | 'base' | 'small' | 'medium';
   language: 'auto' | 'es' | 'en';
 }
+
+export interface CinemaProjectFile {
+  version: 1;
+  savedAt: string;
+  aspectRatio: AspectRatio;
+  fitMode: FitMode;
+  currentTime: number;
+  mediaItems: MediaItem[];
+  tracks: Track[];
+  videoClips: VideoClip[];
+  audioClips: AudioClip[];
+  subtitles: SubtitleItem[];
+}
+
+export interface LoadedProjectResult {
+  filePath: string;
+  project: CinemaProjectFile;
+  missingMediaPaths: string[];
+}

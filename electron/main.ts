@@ -5,7 +5,14 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { exportProject, renderTimelineAudioWav } from './ffmpegExporter';
-import type { ExportRequest, MediaItem, TimelineWhisperOptions, WhisperOptions } from '../src/types/editor';
+import type {
+  CinemaProjectFile,
+  ExportRequest,
+  LoadedProjectResult,
+  MediaItem,
+  TimelineWhisperOptions,
+  WhisperOptions,
+} from '../src/types/editor';
 
 const execFileAsync = promisify(execFile);
 
@@ -18,6 +25,30 @@ function buildSpanishMenu() {
     {
       label: 'Archivo',
       submenu: [
+        {
+          label: 'Abrir proyecto...',
+          accelerator: 'CmdOrCtrl+O',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:openProject');
+          },
+        },
+        {
+          label: 'Guardar proyecto',
+          accelerator: 'CmdOrCtrl+S',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:saveProject');
+          },
+        },
+        {
+          label: 'Guardar proyecto como...',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => {
+            mainWindow?.webContents.send('menu:saveProjectAs');
+          },
+        },
+        { type: 'separator' },
         {
           label: 'Importar medios...',
           accelerator: 'CmdOrCtrl+I',
@@ -143,6 +174,17 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  const autosavePath = getAutosavePath();
+  if (fs.existsSync(autosavePath)) {
+    try {
+      fs.unlinkSync(autosavePath);
+    } catch {
+      // Ignoramos si no se pudo limpiar al salir
+    }
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -386,6 +428,90 @@ ipcMain.handle('whisper:transcribeTimeline', async (_evt, opts: TimelineWhisperO
     if (fs.existsSync(tmpWav)) {
       fs.unlinkSync(tmpWav);
     }
+  }
+});
+
+function getAutosavePath(): string {
+  return path.join(app.getPath('userData'), 'autosave.ccw');
+}
+
+function parseProjectJson(raw: string): {
+  project: CinemaProjectFile;
+  missingMediaPaths: string[];
+} {
+  const parsed = JSON.parse(raw) as Partial<CinemaProjectFile>;
+  if (
+    !parsed ||
+    parsed.version !== 1 ||
+    !Array.isArray(parsed.tracks) ||
+    !Array.isArray(parsed.videoClips) ||
+    !Array.isArray(parsed.audioClips) ||
+    !Array.isArray(parsed.subtitles) ||
+    !Array.isArray(parsed.mediaItems)
+  ) {
+    throw new Error('El archivo no tiene un formato válido de proyecto CinemaCW (.ccw).');
+  }
+
+  const missingMediaPaths = parsed.mediaItems
+    .map((m) => m.path)
+    .filter((p) => typeof p === 'string' && !fs.existsSync(p));
+
+  return {
+    project: parsed as CinemaProjectFile,
+    missingMediaPaths,
+  };
+}
+
+ipcMain.handle('project:saveDialog', async (_evt, defaultName?: string) => {
+  if (!mainWindow) return null;
+  const docsDir = app.getPath('documents');
+  const fileName = defaultName && defaultName.trim().length > 0 ? defaultName : 'proyecto.ccw';
+  const res = await dialog.showSaveDialog(mainWindow, {
+    title: 'Guardar proyecto CinemaCW',
+    defaultPath: path.join(docsDir, fileName),
+    filters: [{ name: 'Proyecto CinemaCW (*.ccw)', extensions: ['ccw'] }],
+  });
+  return res.canceled || !res.filePath ? null : res.filePath;
+});
+
+ipcMain.handle('project:write', async (_evt, filePath: string, data: CinemaProjectFile) => {
+  await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+});
+
+ipcMain.handle('project:openDialog', async (): Promise<LoadedProjectResult | null> => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Abrir proyecto CinemaCW',
+    defaultPath: app.getPath('documents'),
+    properties: ['openFile'],
+    filters: [{ name: 'Proyecto CinemaCW (*.ccw)', extensions: ['ccw'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  const filePath = res.filePaths[0];
+  const raw = await fs.promises.readFile(filePath, 'utf-8');
+  const { project, missingMediaPaths } = parseProjectJson(raw);
+  return { filePath, project, missingMediaPaths };
+});
+
+ipcMain.handle('project:autosaveWrite', async (_evt, data: CinemaProjectFile) => {
+  await fs.promises.writeFile(getAutosavePath(), JSON.stringify(data), 'utf-8');
+});
+
+ipcMain.handle('project:autosaveCheck', async () => {
+  const autosavePath = getAutosavePath();
+  if (!fs.existsSync(autosavePath)) return null;
+  try {
+    const raw = await fs.promises.readFile(autosavePath, 'utf-8');
+    return parseProjectJson(raw);
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('project:autosaveClear', async () => {
+  const autosavePath = getAutosavePath();
+  if (fs.existsSync(autosavePath)) {
+    await fs.promises.unlink(autosavePath);
   }
 });
 

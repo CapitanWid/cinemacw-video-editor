@@ -124,6 +124,14 @@ export function useTimelineHistory({ current, onRestore }: UseTimelineHistoryOpt
     syncFlags();
   }, [flushPending, onRestore, syncFlags]);
 
+  const resetHistory = useCallback(() => {
+    clearPendingTimer();
+    pendingRef.current = null;
+    pastRef.current = [];
+    futureRef.current = [];
+    syncFlags();
+  }, [clearPendingTimer, syncFlags]);
+
   useEffect(() => clearPendingTimer, [clearPendingTimer]);
 
   return {
@@ -133,5 +141,6 @@ export function useTimelineHistory({ current, onRestore }: UseTimelineHistoryOpt
     recordContinuousHistory,
     undo,
     redo,
+    resetHistory,
   };
 }

@@ -1,4 +1,4 @@
-export type ShortcutActionId = 'playPause' | 'splitClip' | 'deleteSelected';
+export type ShortcutActionId = 'playPause' | 'splitClip' | 'deleteSelected' | 'undo' | 'redo';
 
 export interface ShortcutBinding {
   code: string;
@@ -34,6 +34,18 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Eliminar seleccionado',
     description: 'Elimina el clip o elementos seleccionados en la línea de tiempo.',
     defaultBinding: { code: 'Delete' },
+  },
+  {
+    id: 'undo',
+    label: 'Deshacer',
+    description: 'Revierte el último cambio realizado en la línea de tiempo.',
+    defaultBinding: { code: 'KeyZ', ctrl: true },
+  },
+  {
+    id: 'redo',
+    label: 'Rehacer',
+    description: 'Vuelve a aplicar el último cambio deshecho en la línea de tiempo.',
+    defaultBinding: { code: 'KeyY', ctrl: true },
   },
 ];
 

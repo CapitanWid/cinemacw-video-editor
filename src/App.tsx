@@ -16,6 +16,7 @@ import {
   type ShortcutMap,
 } from './config/shortcuts';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { type TimelineSnapshot, useTimelineHistory } from './hooks/useTimelineHistory';
 import type {
   AspectRatio,
   AudioClip,
@@ -69,6 +70,20 @@ export const App: React.FC = () => {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
 
+  const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
+    setTracks(snapshot.tracks);
+    setVideoClips(snapshot.videoClips);
+    setAudioClips(snapshot.audioClips);
+    setSubtitles(snapshot.subtitles);
+    setSelected(null);
+    setMultiSelected([]);
+  }, []);
+
+  const { recordHistory, recordContinuousHistory, undo, redo } = useTimelineHistory({
+    current: { tracks, videoClips, audioClips, subtitles },
+    onRestore: handleRestoreSnapshot,
+  });
+
   const totalDuration = useMemo(() => {
     const vMax = videoClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
     const aMax = audioClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
@@ -80,12 +95,16 @@ export const App: React.FC = () => {
     const offWhisper = window.electronAPI.onWhisperStatus((msg) => setWhisperStatus(msg));
     const offExport = window.electronAPI.onExportProgress((pct) => setExportProgress(pct));
     const offShortcuts = window.electronAPI.onOpenShortcuts(() => setShowShortcuts(true));
+    const offUndo = window.electronAPI.onUndo(() => undo());
+    const offRedo = window.electronAPI.onRedo(() => redo());
     return () => {
       offWhisper();
       offExport();
       offShortcuts();
+      offUndo();
+      offRedo();
     };
-  }, []);
+  }, [undo, redo]);
 
   // Bucle de reproducción
   const lastFrameRef = useRef<number | null>(null);
@@ -130,6 +149,7 @@ export const App: React.FC = () => {
 
   const handleAddToTrack = (item: MediaItem, trackId: string, dropStartTime?: number) => {
     if (item.type === 'video') {
+      recordHistory();
       const trackEnd = videoClips
         .filter((c) => c.trackId === trackId)
         .reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
@@ -153,6 +173,7 @@ export const App: React.FC = () => {
       setVideoClips((prev) => [...prev, newClip]);
       setSelected({ kind: 'video', id: newClip.id });
     } else {
+      recordHistory();
       const trackEnd = audioClips
         .filter((c) => c.trackId === trackId)
         .reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
@@ -175,6 +196,7 @@ export const App: React.FC = () => {
   };
 
   const handleAddTrack = (type: TrackType) => {
+    recordHistory();
     const count = tracks.filter((t) => t.type === type).length + 1;
     const prefix = type === 'video' ? 'Video' : type === 'audio' ? 'Audio' : 'Texto';
     const newTrack: Track = {
@@ -187,6 +209,7 @@ export const App: React.FC = () => {
   };
 
   const handleMoveTrack = (trackId: string, direction: 'up' | 'down') => {
+    recordHistory();
     setTracks((prev) => {
       const idx = prev.findIndex((t) => t.id === trackId);
       if (idx === -1) return prev;
@@ -199,6 +222,7 @@ export const App: React.FC = () => {
   };
 
   const handleRemoveTrack = (trackId: string) => {
+    recordHistory();
     setTracks((prev) => prev.filter((t) => t.id !== trackId));
     setVideoClips((prev) => prev.filter((c) => c.trackId !== trackId));
     setAudioClips((prev) => prev.filter((c) => c.trackId !== trackId));
@@ -238,6 +262,9 @@ export const App: React.FC = () => {
         }))
         .filter((s) => s.duration >= 0.2);
 
+      if (generated.length > 0) {
+        recordHistory();
+      }
       setSubtitles((prev) => [...prev, ...generated]);
       if (generated.length > 0) {
         setSelected({ kind: 'subtitle', id: generated[0].id });
@@ -261,6 +288,7 @@ export const App: React.FC = () => {
       alert('Agrega primero una pista de Texto.');
       return;
     }
+    recordHistory();
     const newSub: SubtitleItem = {
       id: uid('sub'),
       trackId: targetSubTrack.id,
@@ -275,11 +303,13 @@ export const App: React.FC = () => {
 
   const handleSplitSelected = useCallback(() => {
     if (!selected) return;
+    recordHistory();
     if (selected.kind === 'video') {
       const clip = videoClips.find((c) => c.id === selected.id);
       if (!clip) return;
       const offset = currentTime - clip.startTime;
       if (offset <= 0.15 || offset >= clip.duration - 0.15) return;
+      recordHistory();
       const right: VideoClip = {
         ...clip,
         id: uid('vc'),
@@ -297,6 +327,7 @@ export const App: React.FC = () => {
       if (!clip) return;
       const offset = currentTime - clip.startTime;
       if (offset <= 0.15 || offset >= clip.duration - 0.15) return;
+      recordHistory();
       const right: AudioClip = {
         ...clip,
         id: uid('ac'),
@@ -314,6 +345,7 @@ export const App: React.FC = () => {
       if (!sub) return;
       const offset = currentTime - sub.startTime;
       if (offset <= 0.15 || offset >= sub.duration - 0.15) return;
+      recordHistory();
       const right: SubtitleItem = {
         ...sub,
         id: uid('sub'),
@@ -331,6 +363,7 @@ export const App: React.FC = () => {
 
   const handleDeleteSelected = useCallback(() => {
     if (multiSelected.length > 0) {
+      recordHistory();
       const vidIds = new Set(multiSelected.filter((m) => m.kind === 'video').map((m) => m.id));
       const audIds = new Set(multiSelected.filter((m) => m.kind === 'audio').map((m) => m.id));
       const subIds = new Set(multiSelected.filter((m) => m.kind === 'subtitle').map((m) => m.id));
@@ -342,6 +375,7 @@ export const App: React.FC = () => {
       return;
     }
     if (!selected) return;
+    recordHistory();
     if (selected.kind === 'video') {
       setVideoClips((prev) => prev.filter((c) => c.id !== selected.id));
     } else if (selected.kind === 'audio') {
@@ -350,10 +384,11 @@ export const App: React.FC = () => {
       setSubtitles((prev) => prev.filter((s) => s.id !== selected.id));
     }
     setSelected(null);
-  }, [selected, multiSelected]);
+  }, [selected, multiSelected, recordHistory]);
 
   const handleMoveGroup = useCallback(
     (updates: Array<{ kind: 'video' | 'audio' | 'subtitle'; id: string; startTime: number }>) => {
+      if (updates.length > 0) recordContinuousHistory();
       const vidMap = new Map<string, number>();
       const audMap = new Map<string, number>();
       const subMap = new Map<string, number>();
@@ -378,7 +413,7 @@ export const App: React.FC = () => {
         );
       }
     },
-    []
+    [recordContinuousHistory]
   );
 
   const shortcutHandlers = useMemo(
@@ -386,8 +421,10 @@ export const App: React.FC = () => {
       playPause: () => setIsPlaying((p) => !p),
       splitClip: handleSplitSelected,
       deleteSelected: handleDeleteSelected,
+      undo,
+      redo,
     }),
-    [handleSplitSelected, handleDeleteSelected]
+    [handleSplitSelected, handleDeleteSelected, undo, redo]
   );
 
   useKeyboardShortcuts({
@@ -501,32 +538,38 @@ export const App: React.FC = () => {
           onChangeAspectRatio={setAspectRatio}
           onChangeFitMode={setFitMode}
           onSelectSubtitle={(id) => setSelected({ kind: 'subtitle', id })}
-          onUpdateVideoClip={(id, patch) =>
-            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-          }
+          onUpdateVideoClip={(id, patch) => {
+            recordContinuousHistory();
+            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+          }}
         />
 
         <StyleInspector
           selectedSubtitle={selectedSubtitle}
           selectedVideo={selectedVideo}
           selectedAudio={selectedAudio}
-          onUpdateSubtitle={(id, patch) =>
-            setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-          }
-          onUpdateSubtitleStyle={(id, stylePatch) =>
+          onUpdateSubtitle={(id, patch) => {
+            recordContinuousHistory();
+            setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+          }}
+          onUpdateSubtitleStyle={(id, stylePatch) => {
+            recordContinuousHistory();
             setSubtitles((prev) =>
               prev.map((s) => (s.id === id ? { ...s, style: { ...s.style, ...stylePatch } } : s))
-            )
-          }
-          onApplyStyleToAll={(style: TextStyle) =>
-            setSubtitles((prev) => prev.map((s) => ({ ...s, style: { ...style } })))
-          }
-          onUpdateVideoClip={(id, patch) =>
-            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-          }
-          onUpdateAudioClip={(id, patch) =>
-            setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-          }
+            );
+          }}
+          onApplyStyleToAll={(style: TextStyle) => {
+            recordHistory();
+            setSubtitles((prev) => prev.map((s) => ({ ...s, style: { ...style } })));
+          }}
+          onUpdateVideoClip={(id, patch) => {
+            recordContinuousHistory();
+            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+          }}
+          onUpdateAudioClip={(id, patch) => {
+            recordContinuousHistory();
+            setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+          }}
         />
       </main>
 
@@ -557,15 +600,18 @@ export const App: React.FC = () => {
         }}
         onSplitSelected={handleSplitSelected}
         onDeleteSelected={handleDeleteSelected}
-        onUpdateVideoClip={(id, patch) =>
-          setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-        }
-        onUpdateAudioClip={(id, patch) =>
-          setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-        }
-        onUpdateSubtitle={(id, patch) =>
-          setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-        }
+        onUpdateVideoClip={(id, patch) => {
+          recordContinuousHistory();
+          setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+        }}
+        onUpdateAudioClip={(id, patch) => {
+          recordContinuousHistory();
+          setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+        }}
+        onUpdateSubtitle={(id, patch) => {
+          recordContinuousHistory();
+          setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+        }}
         onMoveGroup={handleMoveGroup}
       />
 

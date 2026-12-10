@@ -32,8 +32,22 @@ function buildSpanishMenu() {
     {
       label: 'Editar',
       submenu: [
-        { label: 'Deshacer', role: 'undo' },
-        { label: 'Rehacer', role: 'redo' },
+        {
+          label: 'Deshacer',
+          accelerator: 'CmdOrCtrl+Z',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:undo');
+          },
+        },
+        {
+          label: 'Rehacer',
+          accelerator: 'CmdOrCtrl+Y',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:redo');
+          },
+        },
         { type: 'separator' },
         { label: 'Cortar', role: 'cut' },
         { label: 'Copiar', role: 'copy' },

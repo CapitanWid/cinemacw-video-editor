@@ -21,6 +21,8 @@ export interface ElectronAPI {
   exportVideo: (req: ExportRequest) => Promise<string>;
   onExportProgress: (cb: (pct: number) => void) => () => void;
   onOpenShortcuts: (cb: () => void) => () => void;
+  onUndo: (cb: () => void) => () => void;
+  onRedo: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -47,6 +49,16 @@ const api: ElectronAPI = {
     const handler = () => cb();
     ipcRenderer.on('menu:openShortcuts', handler);
     return () => ipcRenderer.removeListener('menu:openShortcuts', handler);
+  },
+  onUndo: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:undo', handler);
+    return () => ipcRenderer.removeListener('menu:undo', handler);
+  },
+  onRedo: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:redo', handler);
+    return () => ipcRenderer.removeListener('menu:redo', handler);
   },
 };
 

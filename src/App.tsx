@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, Upload } from 'lucide-react';
+import { Film, FolderOpen, Save, Upload } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -20,6 +20,7 @@ import { type TimelineSnapshot, useTimelineHistory } from './hooks/useTimelineHi
 import type {
   AspectRatio,
   AudioClip,
+  CinemaProjectFile,
   ExportResolution,
   FitMode,
   MediaItem,
@@ -69,6 +70,8 @@ export const App: React.FC = () => {
 
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
+  const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
     setTracks(snapshot.tracks);
@@ -79,7 +82,7 @@ export const App: React.FC = () => {
     setMultiSelected([]);
   }, []);
 
-  const { recordHistory, recordContinuousHistory, undo, redo } = useTimelineHistory({
+  const { recordHistory, recordContinuousHistory, undo, redo, resetHistory } = useTimelineHistory({
     current: { tracks, videoClips, audioClips, subtitles },
     onRestore: handleRestoreSnapshot,
   });
@@ -91,20 +94,135 @@ export const App: React.FC = () => {
     return Math.max(10, vMax, aMax, sMax);
   }, [videoClips, audioClips, subtitles]);
 
+  const buildProjectPayload = useCallback((): CinemaProjectFile => {
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      aspectRatio,
+      fitMode,
+      currentTime,
+      mediaItems,
+      tracks,
+      videoClips,
+      audioClips,
+      subtitles,
+    };
+  }, [aspectRatio, fitMode, currentTime, mediaItems, tracks, videoClips, audioClips, subtitles]);
+
+  const applyLoadedProject = useCallback(
+    (project: CinemaProjectFile, filePath: string | null, missingMediaPaths: string[]) => {
+      setIsPlaying(false);
+      setAspectRatio(project.aspectRatio || '16:9');
+      setFitMode(project.fitMode || 'cover');
+      setCurrentTime(Math.max(0, project.currentTime || 0));
+      setMediaItems(project.mediaItems || []);
+      setTracks(project.tracks && project.tracks.length > 0 ? project.tracks : INITIAL_TRACKS);
+      setVideoClips(project.videoClips || []);
+      setAudioClips(project.audioClips || []);
+      setSubtitles(project.subtitles || []);
+      setSelected(null);
+      setMultiSelected([]);
+      setProjectPath(filePath);
+      resetHistory();
+
+      if (missingMediaPaths.length > 0) {
+        alert(
+          `El proyecto se abrió, pero no se encontraron ${missingMediaPaths.length} archivo(s) de medios:\n\n${missingMediaPaths.join('\n')}`
+        );
+      }
+    },
+    [resetHistory]
+  );
+
+  const handleSaveProject = useCallback(
+    async (forceDialog = false) => {
+      let targetPath = forceDialog ? null : projectPath;
+      if (!targetPath) {
+        const defaultName = projectPath
+          ? projectPath.split(/[\\/]/).pop() || 'proyecto.ccw'
+          : 'proyecto.ccw';
+        targetPath = await window.electronAPI.saveProjectDialog(defaultName);
+        if (!targetPath) return;
+      }
+      await window.electronAPI.writeProjectFile(targetPath, buildProjectPayload());
+      await window.electronAPI.clearAutosave();
+      setProjectPath(targetPath);
+      setSaveNotice('Guardado');
+      window.setTimeout(() => setSaveNotice(null), 2000);
+    },
+    [projectPath, buildProjectPayload]
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    try {
+      const res = await window.electronAPI.openProjectDialog();
+      if (!res) return;
+      applyLoadedProject(res.project, res.filePath, res.missingMediaPaths);
+    } catch (err) {
+      alert(`No se pudo abrir el proyecto:\n${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [applyLoadedProject]);
+
+  // Comprobar autoguardado de recuperación al iniciar
+  useEffect(() => {
+    let active = true;
+    window.electronAPI.checkAutosave().then((res) => {
+      if (!active || !res) return;
+      const shouldRecover = window.confirm(
+        'Se encontró una sesión sin guardar de un cierre inesperado. ¿Deseas recuperarla?'
+      );
+      if (shouldRecover) {
+        applyLoadedProject(res.project, null, res.missingMediaPaths);
+      }
+      window.electronAPI.clearAutosave();
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyLoadedProject]);
+
+  // Autoguardado ligero en segundo plano (5s tras la última edición)
+  useEffect(() => {
+    const hasContent =
+      mediaItems.length > 0 ||
+      videoClips.length > 0 ||
+      audioClips.length > 0 ||
+      subtitles.length > 0;
+    if (!hasContent) return;
+
+    const timer = window.setTimeout(() => {
+      window.electronAPI.writeAutosave(buildProjectPayload()).catch(() => {});
+    }, 5000);
+
+    return () => window.clearTimeout(timer);
+  }, [mediaItems, videoClips, audioClips, subtitles, aspectRatio, fitMode, buildProjectPayload]);
+
   useEffect(() => {
     const offWhisper = window.electronAPI.onWhisperStatus((msg) => setWhisperStatus(msg));
     const offExport = window.electronAPI.onExportProgress((pct) => setExportProgress(pct));
     const offShortcuts = window.electronAPI.onOpenShortcuts(() => setShowShortcuts(true));
     const offUndo = window.electronAPI.onUndo(() => undo());
     const offRedo = window.electronAPI.onRedo(() => redo());
+    const offOpenProject = window.electronAPI.onOpenProject(() => {
+      handleOpenProject();
+    });
+    const offSaveProject = window.electronAPI.onSaveProject(() => {
+      handleSaveProject(false);
+    });
+    const offSaveProjectAs = window.electronAPI.onSaveProjectAs(() => {
+      handleSaveProject(true);
+    });
     return () => {
       offWhisper();
       offExport();
       offShortcuts();
       offUndo();
       offRedo();
+      offOpenProject();
+      offSaveProject();
+      offSaveProjectAs();
     };
-  }, [undo, redo]);
+  }, [undo, redo, handleOpenProject, handleSaveProject]);
 
   // Bucle de reproducción
   const lastFrameRef = useRef<number | null>(null);
@@ -423,8 +541,14 @@ export const App: React.FC = () => {
       deleteSelected: handleDeleteSelected,
       undo,
       redo,
+      saveProject: () => {
+        handleSaveProject(false);
+      },
+      openProject: () => {
+        handleOpenProject();
+      },
     }),
-    [handleSplitSelected, handleDeleteSelected, undo, redo]
+    [handleSplitSelected, handleDeleteSelected, undo, redo, handleSaveProject, handleOpenProject]
   );
 
   useKeyboardShortcuts({
@@ -493,9 +617,22 @@ export const App: React.FC = () => {
         <div className="brand">
           <Film size={18} />
           <span>CinemaCW</span>
-          <span className="badge">Local · Whisper · HD</span>
+          <span className="badge">
+            {projectPath ? projectPath.split(/[\\/]/).pop() : 'Local · Whisper · HD'}
+          </span>
+          {saveNotice && <span className="badge">{saveNotice}</span>}
         </div>
         <div className="topbar-actions">
+          <button className="btn btn-sm" onClick={handleOpenProject} title="Abrir proyecto (.ccw)">
+            <FolderOpen size={14} /> Abrir
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={() => handleSaveProject(false)}
+            title="Guardar proyecto (.ccw)"
+          >
+            <Save size={14} /> Guardar
+          </button>
           <button
             className="btn btn-primary"
             disabled={videoClips.length === 0 && audioClips.length === 0}

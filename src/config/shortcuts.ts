@@ -1,4 +1,11 @@
-export type ShortcutActionId = 'playPause' | 'splitClip' | 'deleteSelected' | 'undo' | 'redo';
+export type ShortcutActionId =
+  | 'playPause'
+  | 'splitClip'
+  | 'deleteSelected'
+  | 'undo'
+  | 'redo'
+  | 'saveProject'
+  | 'openProject';
 
 export interface ShortcutBinding {
   code: string;
@@ -46,6 +53,18 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Rehacer',
     description: 'Vuelve a aplicar el último cambio deshecho en la línea de tiempo.',
     defaultBinding: { code: 'KeyY', ctrl: true },
+  },
+  {
+    id: 'saveProject',
+    label: 'Guardar proyecto',
+    description: 'Guarda el proyecto actual (.ccw) en disco.',
+    defaultBinding: { code: 'KeyS', ctrl: true },
+  },
+  {
+    id: 'openProject',
+    label: 'Abrir proyecto',
+    description: 'Abre un archivo de proyecto CinemaCW (.ccw).',
+    defaultBinding: { code: 'KeyO', ctrl: true },
   },
 ];
 

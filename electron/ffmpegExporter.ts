@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { getFfmpegPath } from './binPaths';
 import type { AudioClip, ExportRequest, SubtitleItem, TextStyle, Track, VideoClip } from '../src/types/editor';
 
 function getResolution(aspectRatio: '16:9' | '9:16', resolution: '720p' | '1080p') {
@@ -110,7 +111,7 @@ function parseTimeToSeconds(timeStr: string): number {
 
 function runFfmpeg(args: string[], totalDuration: number, onProgress: (pct: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('ffmpeg', args, { windowsHide: true });
+    const proc = spawn(getFfmpegPath(), args, { windowsHide: true });
     let stderrTail = '';
 
     proc.stderr.on('data', (chunk: Buffer) => {

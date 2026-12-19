@@ -7,6 +7,8 @@ pnpm-debug.log*
 # Compilación y empaquetado (Vite, Electron, electron-builder)
 dist/
 dist-electron/
+dist-whisper/
+build-whisper/
 release/
 out/
 build/

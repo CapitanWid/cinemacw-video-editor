@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import { getFfmpegPath, getFfprobePath, getWhisperCommand } from './binPaths';
 import { exportProject, renderTimelineAudioWav } from './ffmpegExporter';
 import type {
   CinemaProjectFile,
@@ -210,7 +211,7 @@ function extractImageThumbnail(filePath: string): Promise<string | undefined> {
   }
   return new Promise((resolve) => {
     const proc = spawn(
-      'ffmpeg',
+      getFfmpegPath(),
       [
         '-i',
         filePath,
@@ -243,7 +244,7 @@ function extractImageThumbnail(filePath: string): Promise<string | undefined> {
 function extractVideoThumbnail(filePath: string, seekSec: number): Promise<string | undefined> {
   return new Promise((resolve) => {
     const proc = spawn(
-      'ffmpeg',
+      getFfmpegPath(),
       [
         '-ss',
         String(seekSec),
@@ -285,7 +286,7 @@ const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
 async function probeMediaFile(filePath: string): Promise<MediaItem> {
   const ext = path.extname(filePath).toLowerCase();
   const isImage = IMAGE_EXTS.has(ext);
-  const { stdout } = await execFileAsync('ffprobe', [
+  const { stdout } = await execFileAsync(getFfprobePath(), [
     '-v',
     'quiet',
     '-print_format',
@@ -400,9 +401,7 @@ function executeWhisperScript(
   model: WhisperOptions['model'],
   language: WhisperOptions['language']
 ): Promise<{ language: string; segments: Array<{ start: number; end: number; text: string }>; cancelled?: boolean }> {
-  const scriptPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'scripts', 'transcribe_whisper.py')
-    : path.join(__dirname, '..', '..', 'scripts', 'transcribe_whisper.py');
+  const { command, args } = getWhisperCommand(filePath, model, language);
 
   return new Promise((resolve, reject) => {
     if (whisperCancelled) {
@@ -410,11 +409,7 @@ function executeWhisperScript(
       return;
     }
 
-    const proc = spawn(
-      'python',
-      [scriptPath, '--input', filePath, '--model', model, '--language', language],
-      { windowsHide: true }
-    );
+    const proc = spawn(command, args, { windowsHide: true });
     activeWhisperProc = proc;
 
     let stdout = '';

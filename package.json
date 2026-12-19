@@ -1,6 +1,6 @@
 {
   "name": "cinemacw",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Editor de video para Windows con pistas de video/audio, formato vertical/horizontal, Whisper local y estilos de subtítulos",
   "main": "dist-electron/electron/main.js",
   "scripts": {
@@ -33,8 +33,13 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*",
-      "scripts/**/*"
+      "dist-electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts",
+        "to": "scripts"
+      }
     ],
     "win": {
       "target": "nsis"

@@ -13,7 +13,7 @@ export interface MediaItem {
   id: string;
   name: string;
   path: string;
-  type: 'video' | 'audio';
+  type: 'video' | 'image' | 'audio';
   duration: number;
   width?: number;
   height?: number;
@@ -34,6 +34,7 @@ export interface VideoClip {
   volume: number; // 0..1.5
   muted: boolean;
   hasAudio: boolean;
+  isImage?: boolean;
   scale?: number; // % (100 = normal)
   posX?: number; // % offset (-100..100)
   posY?: number; // % offset (-100..100)

@@ -12,6 +12,7 @@ import type {
 export interface ElectronAPI {
   openMediaDialog: () => Promise<MediaItem[]>;
   importPaths: (filePaths: string[]) => Promise<MediaItem[]>;
+  checkMediaPaths: (filePaths: string[]) => Promise<{ existing: string[]; missing: string[] }>;
   getPathForFile: (file: File) => string;
   saveExportDialog: (defaultName: string) => Promise<string | null>;
   runWhisper: (opts: WhisperOptions) => Promise<{ language: string; segments: WhisperSegment[] }>;
@@ -34,11 +35,13 @@ export interface ElectronAPI {
   onOpenProject: (cb: () => void) => () => void;
   onSaveProject: (cb: () => void) => () => void;
   onSaveProjectAs: (cb: () => void) => () => void;
+  onRefreshMedia: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
   openMediaDialog: () => ipcRenderer.invoke('media:openDialog'),
   importPaths: (filePaths: string[]) => ipcRenderer.invoke('media:importPaths', filePaths),
+  checkMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:checkPaths', filePaths),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   saveExportDialog: (defaultName: string) => ipcRenderer.invoke('export:saveDialog', defaultName),
   runWhisper: (opts: WhisperOptions) => ipcRenderer.invoke('whisper:transcribe', opts),
@@ -93,6 +96,11 @@ const api: ElectronAPI = {
     const handler = () => cb();
     ipcRenderer.on('menu:saveProjectAs', handler);
     return () => ipcRenderer.removeListener('menu:saveProjectAs', handler);
+  },
+  onRefreshMedia: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:refreshMedia', handler);
+    return () => ipcRenderer.removeListener('menu:refreshMedia', handler);
   },
 };
 

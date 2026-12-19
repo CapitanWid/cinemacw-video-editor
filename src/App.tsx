@@ -72,8 +72,11 @@ export const App: React.FC = () => {
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [missingMediaPaths, setMissingMediaPaths] = useState<string[]>([]);
+  const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
 
   const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
+    setMediaItems(snapshot.mediaItems);
     setTracks(snapshot.tracks);
     setVideoClips(snapshot.videoClips);
     setAudioClips(snapshot.audioClips);
@@ -83,7 +86,7 @@ export const App: React.FC = () => {
   }, []);
 
   const { recordHistory, recordContinuousHistory, undo, redo, resetHistory } = useTimelineHistory({
-    current: { tracks, videoClips, audioClips, subtitles },
+    current: { mediaItems, tracks, videoClips, audioClips, subtitles },
     onRestore: handleRestoreSnapshot,
   });
 
@@ -123,6 +126,8 @@ export const App: React.FC = () => {
       setSelected(null);
       setMultiSelected([]);
       setProjectPath(filePath);
+      setMissingMediaPaths(missingMediaPaths);
+      setMediaRefreshKey((k) => k + 1);
       resetHistory();
 
       if (missingMediaPaths.length > 0) {
@@ -197,6 +202,36 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [mediaItems, videoClips, audioClips, subtitles, aspectRatio, fitMode, buildProjectPayload]);
 
+  const normalizeMediaPath = (p: string) => p.trim().toLowerCase();
+
+  const handleRefreshMedia = useCallback(
+    async (onlyIfRestored = false) => {
+      if (mediaItems.length === 0) {
+        if (!onlyIfRestored) setMediaRefreshKey((k) => k + 1);
+        return;
+      }
+      const { missing } = await window.electronAPI.checkMediaPaths(mediaItems.map((m) => m.path));
+      const hadMissing = missingMediaPaths.length > 0;
+      const restoredSome = hadMissing && missing.length < missingMediaPaths.length;
+
+      setMissingMediaPaths(missing);
+      if (!onlyIfRestored || restoredSome) {
+        setMediaRefreshKey((k) => k + 1);
+      }
+    },
+    [mediaItems, missingMediaPaths]
+  );
+
+  // Auto-detectar medios restaurados al volver a la ventana
+  useEffect(() => {
+    if (missingMediaPaths.length === 0) return;
+    const onFocus = () => {
+      handleRefreshMedia(true);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [missingMediaPaths.length, handleRefreshMedia]);
+
   useEffect(() => {
     const offWhisper = window.electronAPI.onWhisperStatus((msg) => setWhisperStatus(msg));
     const offExport = window.electronAPI.onExportProgress((pct) => setExportProgress(pct));
@@ -212,6 +247,9 @@ export const App: React.FC = () => {
     const offSaveProjectAs = window.electronAPI.onSaveProjectAs(() => {
       handleSaveProject(true);
     });
+    const offRefreshMedia = window.electronAPI.onRefreshMedia(() => {
+      handleRefreshMedia(false);
+    });
     return () => {
       offWhisper();
       offExport();
@@ -221,8 +259,9 @@ export const App: React.FC = () => {
       offOpenProject();
       offSaveProject();
       offSaveProjectAs();
+      offRefreshMedia();
     };
-  }, [undo, redo, handleOpenProject, handleSaveProject]);
+  }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia]);
 
   // Bucle de reproducción
   const lastFrameRef = useRef<number | null>(null);
@@ -251,39 +290,106 @@ export const App: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, totalDuration]);
 
+  const appendUniqueMedia = (incoming: MediaItem[]): MediaItem[] => {
+    const existingSet = new Set(mediaItems.map((m) => normalizeMediaPath(m.path)));
+    const uniqueNew: MediaItem[] = [];
+    for (const item of incoming) {
+      const key = normalizeMediaPath(item.path);
+      if (!existingSet.has(key)) {
+        existingSet.add(key);
+        uniqueNew.push(item);
+      }
+    }
+    if (uniqueNew.length > 0) {
+      recordHistory();
+      setMediaItems((prev) => [...prev, ...uniqueNew]);
+    }
+    return uniqueNew;
+  };
+
   const handleImport = async () => {
     const items = await window.electronAPI.openMediaDialog();
     if (items.length > 0) {
-      setMediaItems((prev) => [...prev, ...items]);
+      appendUniqueMedia(items);
     }
   };
 
   const handleImportPaths = async (paths: string[]) => {
     const items = await window.electronAPI.importPaths(paths);
     if (items.length > 0) {
-      setMediaItems((prev) => [...prev, ...items]);
+      appendUniqueMedia(items);
     }
   };
 
+  const handleRemoveMedia = (item: MediaItem) => {
+    const usedVideoCount = videoClips.filter((c) => c.mediaId === item.id).length;
+    const usedAudioCount = audioClips.filter((c) => c.mediaId === item.id).length;
+    const totalUsed = usedVideoCount + usedAudioCount;
+
+    if (totalUsed > 0) {
+      const ok = window.confirm(
+        `Este archivo ("${item.name}") se está usando en ${totalUsed} clip(s) de la línea de tiempo.\n\nSi lo eliminas de Medios, también se borrarán esos clips de las pistas. ¿Deseas continuar?`
+      );
+      if (!ok) return;
+    }
+
+    recordHistory();
+    setMediaItems((prev) => prev.filter((m) => m.id !== item.id));
+    if (usedVideoCount > 0) {
+      setVideoClips((prev) => prev.filter((c) => c.mediaId !== item.id));
+    }
+    if (usedAudioCount > 0) {
+      setAudioClips((prev) => prev.filter((c) => c.mediaId !== item.id));
+    }
+    setSelected(null);
+    setMultiSelected([]);
+  };
+
+  const hasTrackOverlap = (
+    clips: Array<{ trackId: string; startTime: number; duration: number }>,
+    trackId: string,
+    start: number,
+    duration: number
+  ): boolean => {
+    const end = start + duration;
+    return clips.some(
+      (c) => c.trackId === trackId && c.startTime < end - 0.01 && c.startTime + c.duration > start + 0.01
+    );
+  };
+
   const handleAddToTrack = (item: MediaItem, trackId: string, dropStartTime?: number) => {
-    if (item.type === 'video') {
+    if (item.type === 'video' || item.type === 'image') {
       recordHistory();
       const trackEnd = videoClips
         .filter((c) => c.trackId === trackId)
         .reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
+      const startTime = dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd;
+      let targetTrackId = trackId;
+
+      if (
+        dropStartTime !== undefined &&
+        hasTrackOverlap(videoClips, trackId, startTime, item.duration)
+      ) {
+        const count = tracks.filter((t) => t.type === 'video').length + 1;
+        const newTrack: Track = { id: uid('trk'), name: `Video ${count}`, type: 'video' };
+        setTracks((prev) => [newTrack, ...prev]);
+        targetTrackId = newTrack.id;
+      }
+
       const newClip: VideoClip = {
         id: uid('vc'),
         mediaId: item.id,
         name: item.name,
         path: item.path,
-        trackId,
-        startTime: dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd,
+        trackId: targetTrackId,
+        startTime,
         sourceStart: 0,
         duration: item.duration,
-        maxDuration: item.duration,
+        maxDuration: item.type === 'image' ? 3600 : item.duration,
         volume: 1,
         muted: false,
         hasAudio: item.hasAudio,
+        isImage: item.type === 'image',
         scale: 100,
         posX: 0,
         posY: 0,
@@ -295,13 +401,26 @@ export const App: React.FC = () => {
       const trackEnd = audioClips
         .filter((c) => c.trackId === trackId)
         .reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
+      const startTime = dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd;
+      let targetTrackId = trackId;
+
+      if (
+        dropStartTime !== undefined &&
+        hasTrackOverlap(audioClips, trackId, startTime, item.duration)
+      ) {
+        const count = tracks.filter((t) => t.type === 'audio').length + 1;
+        const newTrack: Track = { id: uid('trk'), name: `Audio ${count}`, type: 'audio' };
+        setTracks((prev) => [...prev, newTrack]);
+        targetTrackId = newTrack.id;
+      }
+
       const newClip: AudioClip = {
         id: uid('ac'),
         mediaId: item.id,
         name: item.name,
         path: item.path,
-        trackId,
-        startTime: dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd,
+        trackId: targetTrackId,
+        startTime,
         sourceStart: 0,
         duration: item.duration,
         maxDuration: item.duration,
@@ -310,6 +429,58 @@ export const App: React.FC = () => {
       };
       setAudioClips((prev) => [...prev, newClip]);
       setSelected({ kind: 'audio', id: newClip.id });
+    }
+  };
+
+  const handleDropExternalFilesOnTrack = async (
+    paths: string[],
+    trackId: string,
+    dropStartTime: number
+  ) => {
+    const targetTrack = tracks.find((t) => t.id === trackId);
+    if (!targetTrack || targetTrack.type === 'subtitle') return;
+
+    const probed = await window.electronAPI.importPaths(paths);
+    if (probed.length === 0) return;
+
+    const existingByPath = new Map(mediaItems.map((m) => [normalizeMediaPath(m.path), m]));
+    const newlyAdded: MediaItem[] = [];
+    const resolvedItems: MediaItem[] = [];
+
+    for (const item of probed) {
+      const key = normalizeMediaPath(item.path);
+      const existing = existingByPath.get(key);
+      if (existing) {
+        resolvedItems.push(existing);
+      } else {
+        existingByPath.set(key, item);
+        newlyAdded.push(item);
+        resolvedItems.push(item);
+      }
+    }
+
+    if (newlyAdded.length > 0) {
+      setMediaItems((prev) => [...prev, ...newlyAdded]);
+    }
+
+    let cursorTime = Math.max(0, dropStartTime);
+    let incompatibleCount = 0;
+    for (const item of resolvedItems) {
+      const isCompatible =
+        (targetTrack.type === 'video' && (item.type === 'video' || item.type === 'image')) ||
+        (targetTrack.type === 'audio' && item.type === 'audio');
+      if (!isCompatible) {
+        incompatibleCount++;
+        continue;
+      }
+      handleAddToTrack(item, trackId, cursorTime);
+      cursorTime += item.duration;
+    }
+
+    if (incompatibleCount > 0) {
+      alert(
+        'Algunos archivos se agregaron a Medios, pero no coinciden con el tipo de pista donde los soltaste.'
+      );
     }
   };
 
@@ -653,6 +824,7 @@ export const App: React.FC = () => {
           onImport={handleImport}
           onImportPaths={handleImportPaths}
           onAddToTrack={handleAddToTrack}
+          onRemoveMedia={handleRemoveMedia}
         />
 
         <VideoPreview
@@ -667,6 +839,7 @@ export const App: React.FC = () => {
           subtitles={subtitles}
           selectedSubtitleId={selectedSubtitle?.id || null}
           selectedVideoId={selectedVideo?.id || null}
+          mediaRefreshKey={mediaRefreshKey}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
@@ -731,6 +904,7 @@ export const App: React.FC = () => {
         onMoveTrack={handleMoveTrack}
         onRemoveTrack={handleRemoveTrack}
         onDropMediaOnTrack={handleAddToTrack}
+        onDropExternalFilesOnTrack={handleDropExternalFilesOnTrack}
         onOpenWhisperModal={() => {
           setIsPlaying(false);
           setShowWhisperModal(true);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AudioClip, SubtitleItem, Track, VideoClip } from '../types/editor';
+import type { AudioClip, MediaItem, SubtitleItem, Track, VideoClip } from '../types/editor';
 
 /**
  * Límite máximo de pasos de historial para Deshacer (y Rehacer).
@@ -10,6 +10,7 @@ export const MAX_HISTORY_STEPS = 10;
 const CONTINUOUS_COMMIT_DELAY_MS = 400;
 
 export interface TimelineSnapshot {
+  mediaItems: MediaItem[];
   tracks: Track[];
   videoClips: VideoClip[];
   audioClips: AudioClip[];
@@ -23,6 +24,7 @@ interface UseTimelineHistoryOptions {
 
 function cloneSnapshot(s: TimelineSnapshot): TimelineSnapshot {
   return {
+    mediaItems: s.mediaItems.map((m) => ({ ...m })),
     tracks: s.tracks.map((t) => ({ ...t })),
     videoClips: s.videoClips.map((c) => ({ ...c })),
     audioClips: s.audioClips.map((c) => ({ ...c })),

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -89,6 +89,13 @@ function buildSpanishMenu() {
     {
       label: 'Ver',
       submenu: [
+        {
+          label: 'Recargar medios',
+          click: () => {
+            mainWindow?.webContents.send('menu:refreshMedia');
+          },
+        },
+        { type: 'separator' },
         { label: 'Recargar', role: 'reload' },
         { label: 'Herramientas de desarrollo', role: 'toggleDevTools' },
         { type: 'separator' },
@@ -165,7 +172,8 @@ app.whenReady().then(() => {
   buildSpanishMenu();
 
   protocol.registerFileProtocol('media', (request, callback) => {
-    const filePath = decodeURIComponent(request.url.replace('media://', ''));
+    const rawUrl = request.url.replace('media://', '').split('?')[0];
+    const filePath = decodeURIComponent(rawUrl);
     callback({ path: filePath });
   });
 
@@ -190,6 +198,47 @@ app.on('before-quit', () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+function extractImageThumbnail(filePath: string): Promise<string | undefined> {
+  try {
+    const img = nativeImage.createFromPath(filePath);
+    if (!img.isEmpty()) {
+      return Promise.resolve(img.resize({ width: 160 }).toDataURL());
+    }
+  } catch {
+    // Fallback a FFmpeg si nativeImage no soporta el formato (ej. algún WebP)
+  }
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffmpeg',
+      [
+        '-i',
+        filePath,
+        '-frames:v',
+        '1',
+        '-vf',
+        'scale=160:-2,format=yuv420p',
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'mjpeg',
+        'pipe:1',
+      ],
+      { windowsHide: true }
+    );
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (d: Buffer) => chunks.push(d));
+    proc.on('error', () => resolve(undefined));
+    proc.on('close', (code) => {
+      if (code === 0 && chunks.length > 0) {
+        const b64 = Buffer.concat(chunks).toString('base64');
+        resolve(`data:image/jpeg;base64,${b64}`);
+      } else {
+        resolve(undefined);
+      }
+    });
+  });
+}
 
 function extractVideoThumbnail(filePath: string, seekSec: number): Promise<string | undefined> {
   return new Promise((resolve) => {
@@ -228,7 +277,14 @@ function extractVideoThumbnail(filePath: string, seekSec: number): Promise<strin
   });
 }
 
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
+const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.flv', '.ts', '.wmv']);
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.opus', '.wma', '.aiff']);
+const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
+
 async function probeMediaFile(filePath: string): Promise<MediaItem> {
+  const ext = path.extname(filePath).toLowerCase();
+  const isImage = IMAGE_EXTS.has(ext);
   const { stdout } = await execFileAsync('ffprobe', [
     '-v',
     'quiet',
@@ -242,11 +298,19 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
   const streams: Array<{ codec_type: string; width?: number; height?: number }> = info.streams || [];
   const videoStream = streams.find((s) => s.codec_type === 'video');
   const audioStream = streams.find((s) => s.codec_type === 'audio');
-  const rawDuration = Number(info.format?.duration || 5);
-  const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 5;
+  const rawDuration = Number(info.format?.duration || 0);
+  const duration = isImage
+    ? ext === '.gif' && Number.isFinite(rawDuration) && rawDuration > 0.2
+      ? rawDuration
+      : 5
+    : Number.isFinite(rawDuration) && rawDuration > 0
+      ? rawDuration
+      : 5;
 
   let thumbnail: string | undefined;
-  if (videoStream) {
+  if (isImage) {
+    thumbnail = await extractImageThumbnail(filePath);
+  } else if (videoStream) {
     thumbnail = await extractVideoThumbnail(filePath, Math.min(0.5, duration / 2));
     if (!thumbnail) {
       thumbnail = await extractVideoThumbnail(filePath, 0);
@@ -257,18 +321,14 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name: path.basename(filePath),
     path: filePath,
-    type: videoStream ? 'video' : 'audio',
+    type: isImage ? 'image' : videoStream ? 'video' : 'audio',
     duration,
     width: videoStream?.width,
     height: videoStream?.height,
-    hasAudio: Boolean(audioStream),
+    hasAudio: isImage ? false : Boolean(audioStream),
     thumbnail,
   };
 }
-
-const SUPPORTED_EXTS = new Set([
-  '.mp4', '.mov', '.mkv', '.webm', '.avi', '.mp3', '.wav', '.aac', '.m4a', '.ogg',
-]);
 
 async function probeMultiplePaths(filePaths: string[]): Promise<MediaItem[]> {
   const items: MediaItem[] = [];
@@ -288,13 +348,20 @@ async function probeMultiplePaths(filePaths: string[]): Promise<MediaItem[]> {
 ipcMain.handle('media:openDialog', async () => {
   if (!mainWindow) return [];
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Importar videos o audios',
+    title: 'Importar medios (Video, Imagen, GIF o Audio)',
     properties: ['openFile', 'multiSelections'],
     filters: [
       {
-        name: 'Multimedia (Video y Audio)',
-        extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'mp3', 'wav', 'aac', 'm4a', 'ogg'],
+        name: 'Todos los medios soportados',
+        extensions: [
+          'mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'ts', 'wmv',
+          'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif',
+          'mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'opus', 'wma', 'aiff',
+        ],
       },
+      { name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'ts', 'wmv'] },
+      { name: 'Imágenes y GIFs', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] },
+      { name: 'Audios', extensions: ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'opus', 'wma', 'aiff'] },
     ],
   });
   if (result.canceled || result.filePaths.length === 0) return [];
@@ -303,6 +370,19 @@ ipcMain.handle('media:openDialog', async () => {
 
 ipcMain.handle('media:importPaths', async (_evt, filePaths: string[]) => {
   return probeMultiplePaths(filePaths);
+});
+
+ipcMain.handle('media:checkPaths', async (_evt, filePaths: string[]) => {
+  const existing: string[] = [];
+  const missing: string[] = [];
+  for (const fp of filePaths) {
+    if (typeof fp === 'string' && fs.existsSync(fp)) {
+      existing.push(fp);
+    } else if (typeof fp === 'string') {
+      missing.push(fp);
+    }
+  }
+  return { existing, missing };
 });
 
 ipcMain.handle('export:saveDialog', async (_evt, defaultName: string) => {

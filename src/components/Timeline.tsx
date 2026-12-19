@@ -99,6 +99,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const headersRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
 
@@ -513,7 +514,15 @@ export const Timeline: React.FC<TimelineProps> = ({
       </div>
 
       <div className="timeline-body">
-        <div className="track-headers">
+        <div
+          className="track-headers"
+          ref={headersRef}
+          onScroll={() => {
+            if (headersRef.current && lanesRef.current) {
+              lanesRef.current.scrollTop = headersRef.current.scrollTop;
+            }
+          }}
+        >
           <div className="ruler-corner">Capas / Tiempo</div>
           {tracks.map((track, idx) => {
             const labelCls =
@@ -560,7 +569,15 @@ export const Timeline: React.FC<TimelineProps> = ({
           })}
         </div>
 
-        <div className="timeline-lanes-scroll" ref={lanesRef}>
+        <div
+          className="timeline-lanes-scroll"
+          ref={lanesRef}
+          onWheel={(e) => {
+            if (headersRef.current && e.deltaY !== 0) {
+              headersRef.current.scrollTop += e.deltaY;
+            }
+          }}
+        >
           <div
             ref={canvasRef}
             className="timeline-lanes-canvas"

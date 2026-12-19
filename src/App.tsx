@@ -1,14 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, Upload } from 'lucide-react';
+import { Film, FolderOpen, Save, Upload } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { StyleInspector } from './components/StyleInspector';
 import { SelectedItemRef, SelectedTarget, Timeline } from './components/Timeline';
 import { VideoPreview } from './components/VideoPreview';
 import { WhisperModal } from './components/WhisperModal';
+import {
+  getDefaultShortcuts,
+  loadShortcuts,
+  saveShortcuts,
+  type ShortcutActionId,
+  type ShortcutBinding,
+  type ShortcutMap,
+} from './config/shortcuts';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { type TimelineSnapshot, useTimelineHistory } from './hooks/useTimelineHistory';
 import type {
   AspectRatio,
   AudioClip,
+  CinemaProjectFile,
   ExportResolution,
   FitMode,
   MediaItem,
@@ -56,6 +68,28 @@ export const App: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
 
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
+  const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [missingMediaPaths, setMissingMediaPaths] = useState<string[]>([]);
+  const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
+
+  const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
+    setMediaItems(snapshot.mediaItems);
+    setTracks(snapshot.tracks);
+    setVideoClips(snapshot.videoClips);
+    setAudioClips(snapshot.audioClips);
+    setSubtitles(snapshot.subtitles);
+    setSelected(null);
+    setMultiSelected([]);
+  }, []);
+
+  const { recordHistory, recordContinuousHistory, undo, redo, resetHistory } = useTimelineHistory({
+    current: { mediaItems, tracks, videoClips, audioClips, subtitles },
+    onRestore: handleRestoreSnapshot,
+  });
+
   const totalDuration = useMemo(() => {
     const vMax = videoClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
     const aMax = audioClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
@@ -63,14 +97,171 @@ export const App: React.FC = () => {
     return Math.max(10, vMax, aMax, sMax);
   }, [videoClips, audioClips, subtitles]);
 
+  const buildProjectPayload = useCallback((): CinemaProjectFile => {
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      aspectRatio,
+      fitMode,
+      currentTime,
+      mediaItems,
+      tracks,
+      videoClips,
+      audioClips,
+      subtitles,
+    };
+  }, [aspectRatio, fitMode, currentTime, mediaItems, tracks, videoClips, audioClips, subtitles]);
+
+  const applyLoadedProject = useCallback(
+    (project: CinemaProjectFile, filePath: string | null, missingMediaPaths: string[]) => {
+      setIsPlaying(false);
+      setAspectRatio(project.aspectRatio || '16:9');
+      setFitMode(project.fitMode || 'cover');
+      setCurrentTime(Math.max(0, project.currentTime || 0));
+      setMediaItems(project.mediaItems || []);
+      setTracks(project.tracks && project.tracks.length > 0 ? project.tracks : INITIAL_TRACKS);
+      setVideoClips(project.videoClips || []);
+      setAudioClips(project.audioClips || []);
+      setSubtitles(project.subtitles || []);
+      setSelected(null);
+      setMultiSelected([]);
+      setProjectPath(filePath);
+      setMissingMediaPaths(missingMediaPaths);
+      setMediaRefreshKey((k) => k + 1);
+      resetHistory();
+
+      if (missingMediaPaths.length > 0) {
+        alert(
+          `El proyecto se abrió, pero no se encontraron ${missingMediaPaths.length} archivo(s) de medios:\n\n${missingMediaPaths.join('\n')}`
+        );
+      }
+    },
+    [resetHistory]
+  );
+
+  const handleSaveProject = useCallback(
+    async (forceDialog = false) => {
+      let targetPath = forceDialog ? null : projectPath;
+      if (!targetPath) {
+        const defaultName = projectPath
+          ? projectPath.split(/[\\/]/).pop() || 'proyecto.ccw'
+          : 'proyecto.ccw';
+        targetPath = await window.electronAPI.saveProjectDialog(defaultName);
+        if (!targetPath) return;
+      }
+      await window.electronAPI.writeProjectFile(targetPath, buildProjectPayload());
+      await window.electronAPI.clearAutosave();
+      setProjectPath(targetPath);
+      setSaveNotice('Guardado');
+      window.setTimeout(() => setSaveNotice(null), 2000);
+    },
+    [projectPath, buildProjectPayload]
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    try {
+      const res = await window.electronAPI.openProjectDialog();
+      if (!res) return;
+      applyLoadedProject(res.project, res.filePath, res.missingMediaPaths);
+    } catch (err) {
+      alert(`No se pudo abrir el proyecto:\n${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [applyLoadedProject]);
+
+  // Comprobar autoguardado de recuperación al iniciar
+  useEffect(() => {
+    let active = true;
+    window.electronAPI.checkAutosave().then((res) => {
+      if (!active || !res) return;
+      const shouldRecover = window.confirm(
+        'Se encontró una sesión sin guardar de un cierre inesperado. ¿Deseas recuperarla?'
+      );
+      if (shouldRecover) {
+        applyLoadedProject(res.project, null, res.missingMediaPaths);
+      }
+      window.electronAPI.clearAutosave();
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyLoadedProject]);
+
+  // Autoguardado ligero en segundo plano (5s tras la última edición)
+  useEffect(() => {
+    const hasContent =
+      mediaItems.length > 0 ||
+      videoClips.length > 0 ||
+      audioClips.length > 0 ||
+      subtitles.length > 0;
+    if (!hasContent) return;
+
+    const timer = window.setTimeout(() => {
+      window.electronAPI.writeAutosave(buildProjectPayload()).catch(() => {});
+    }, 5000);
+
+    return () => window.clearTimeout(timer);
+  }, [mediaItems, videoClips, audioClips, subtitles, aspectRatio, fitMode, buildProjectPayload]);
+
+  const normalizeMediaPath = (p: string) => p.trim().toLowerCase();
+
+  const handleRefreshMedia = useCallback(
+    async (onlyIfRestored = false) => {
+      if (mediaItems.length === 0) {
+        if (!onlyIfRestored) setMediaRefreshKey((k) => k + 1);
+        return;
+      }
+      const { missing } = await window.electronAPI.checkMediaPaths(mediaItems.map((m) => m.path));
+      const hadMissing = missingMediaPaths.length > 0;
+      const restoredSome = hadMissing && missing.length < missingMediaPaths.length;
+
+      setMissingMediaPaths(missing);
+      if (!onlyIfRestored || restoredSome) {
+        setMediaRefreshKey((k) => k + 1);
+      }
+    },
+    [mediaItems, missingMediaPaths]
+  );
+
+  // Auto-detectar medios restaurados al volver a la ventana
+  useEffect(() => {
+    if (missingMediaPaths.length === 0) return;
+    const onFocus = () => {
+      handleRefreshMedia(true);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [missingMediaPaths.length, handleRefreshMedia]);
+
   useEffect(() => {
     const offWhisper = window.electronAPI.onWhisperStatus((msg) => setWhisperStatus(msg));
     const offExport = window.electronAPI.onExportProgress((pct) => setExportProgress(pct));
+    const offShortcuts = window.electronAPI.onOpenShortcuts(() => setShowShortcuts(true));
+    const offUndo = window.electronAPI.onUndo(() => undo());
+    const offRedo = window.electronAPI.onRedo(() => redo());
+    const offOpenProject = window.electronAPI.onOpenProject(() => {
+      handleOpenProject();
+    });
+    const offSaveProject = window.electronAPI.onSaveProject(() => {
+      handleSaveProject(false);
+    });
+    const offSaveProjectAs = window.electronAPI.onSaveProjectAs(() => {
+      handleSaveProject(true);
+    });
+    const offRefreshMedia = window.electronAPI.onRefreshMedia(() => {
+      handleRefreshMedia(false);
+    });
     return () => {
       offWhisper();
       offExport();
+      offShortcuts();
+      offUndo();
+      offRedo();
+      offOpenProject();
+      offSaveProject();
+      offSaveProjectAs();
+      offRefreshMedia();
     };
-  }, []);
+  }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia]);
 
   // Bucle de reproducción
   const lastFrameRef = useRef<number | null>(null);
@@ -99,38 +290,106 @@ export const App: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, totalDuration]);
 
+  const appendUniqueMedia = (incoming: MediaItem[]): MediaItem[] => {
+    const existingSet = new Set(mediaItems.map((m) => normalizeMediaPath(m.path)));
+    const uniqueNew: MediaItem[] = [];
+    for (const item of incoming) {
+      const key = normalizeMediaPath(item.path);
+      if (!existingSet.has(key)) {
+        existingSet.add(key);
+        uniqueNew.push(item);
+      }
+    }
+    if (uniqueNew.length > 0) {
+      recordHistory();
+      setMediaItems((prev) => [...prev, ...uniqueNew]);
+    }
+    return uniqueNew;
+  };
+
   const handleImport = async () => {
     const items = await window.electronAPI.openMediaDialog();
     if (items.length > 0) {
-      setMediaItems((prev) => [...prev, ...items]);
+      appendUniqueMedia(items);
     }
   };
 
   const handleImportPaths = async (paths: string[]) => {
     const items = await window.electronAPI.importPaths(paths);
     if (items.length > 0) {
-      setMediaItems((prev) => [...prev, ...items]);
+      appendUniqueMedia(items);
     }
   };
 
+  const handleRemoveMedia = (item: MediaItem) => {
+    const usedVideoCount = videoClips.filter((c) => c.mediaId === item.id).length;
+    const usedAudioCount = audioClips.filter((c) => c.mediaId === item.id).length;
+    const totalUsed = usedVideoCount + usedAudioCount;
+
+    if (totalUsed > 0) {
+      const ok = window.confirm(
+        `Este archivo ("${item.name}") se está usando en ${totalUsed} clip(s) de la línea de tiempo.\n\nSi lo eliminas de Medios, también se borrarán esos clips de las pistas. ¿Deseas continuar?`
+      );
+      if (!ok) return;
+    }
+
+    recordHistory();
+    setMediaItems((prev) => prev.filter((m) => m.id !== item.id));
+    if (usedVideoCount > 0) {
+      setVideoClips((prev) => prev.filter((c) => c.mediaId !== item.id));
+    }
+    if (usedAudioCount > 0) {
+      setAudioClips((prev) => prev.filter((c) => c.mediaId !== item.id));
+    }
+    setSelected(null);
+    setMultiSelected([]);
+  };
+
+  const hasTrackOverlap = (
+    clips: Array<{ trackId: string; startTime: number; duration: number }>,
+    trackId: string,
+    start: number,
+    duration: number
+  ): boolean => {
+    const end = start + duration;
+    return clips.some(
+      (c) => c.trackId === trackId && c.startTime < end - 0.01 && c.startTime + c.duration > start + 0.01
+    );
+  };
+
   const handleAddToTrack = (item: MediaItem, trackId: string, dropStartTime?: number) => {
-    if (item.type === 'video') {
+    if (item.type === 'video' || item.type === 'image') {
+      recordHistory();
       const trackEnd = videoClips
         .filter((c) => c.trackId === trackId)
         .reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
+      const startTime = dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd;
+      let targetTrackId = trackId;
+
+      if (
+        dropStartTime !== undefined &&
+        hasTrackOverlap(videoClips, trackId, startTime, item.duration)
+      ) {
+        const count = tracks.filter((t) => t.type === 'video').length + 1;
+        const newTrack: Track = { id: uid('trk'), name: `Video ${count}`, type: 'video' };
+        setTracks((prev) => [newTrack, ...prev]);
+        targetTrackId = newTrack.id;
+      }
+
       const newClip: VideoClip = {
         id: uid('vc'),
         mediaId: item.id,
         name: item.name,
         path: item.path,
-        trackId,
-        startTime: dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd,
+        trackId: targetTrackId,
+        startTime,
         sourceStart: 0,
         duration: item.duration,
-        maxDuration: item.duration,
+        maxDuration: item.type === 'image' ? 3600 : item.duration,
         volume: 1,
         muted: false,
         hasAudio: item.hasAudio,
+        isImage: item.type === 'image',
         scale: 100,
         posX: 0,
         posY: 0,
@@ -138,16 +397,30 @@ export const App: React.FC = () => {
       setVideoClips((prev) => [...prev, newClip]);
       setSelected({ kind: 'video', id: newClip.id });
     } else {
+      recordHistory();
       const trackEnd = audioClips
         .filter((c) => c.trackId === trackId)
         .reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
+      const startTime = dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd;
+      let targetTrackId = trackId;
+
+      if (
+        dropStartTime !== undefined &&
+        hasTrackOverlap(audioClips, trackId, startTime, item.duration)
+      ) {
+        const count = tracks.filter((t) => t.type === 'audio').length + 1;
+        const newTrack: Track = { id: uid('trk'), name: `Audio ${count}`, type: 'audio' };
+        setTracks((prev) => [...prev, newTrack]);
+        targetTrackId = newTrack.id;
+      }
+
       const newClip: AudioClip = {
         id: uid('ac'),
         mediaId: item.id,
         name: item.name,
         path: item.path,
-        trackId,
-        startTime: dropStartTime !== undefined ? Math.max(0, dropStartTime) : trackEnd,
+        trackId: targetTrackId,
+        startTime,
         sourceStart: 0,
         duration: item.duration,
         maxDuration: item.duration,
@@ -159,7 +432,60 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDropExternalFilesOnTrack = async (
+    paths: string[],
+    trackId: string,
+    dropStartTime: number
+  ) => {
+    const targetTrack = tracks.find((t) => t.id === trackId);
+    if (!targetTrack || targetTrack.type === 'subtitle') return;
+
+    const probed = await window.electronAPI.importPaths(paths);
+    if (probed.length === 0) return;
+
+    const existingByPath = new Map(mediaItems.map((m) => [normalizeMediaPath(m.path), m]));
+    const newlyAdded: MediaItem[] = [];
+    const resolvedItems: MediaItem[] = [];
+
+    for (const item of probed) {
+      const key = normalizeMediaPath(item.path);
+      const existing = existingByPath.get(key);
+      if (existing) {
+        resolvedItems.push(existing);
+      } else {
+        existingByPath.set(key, item);
+        newlyAdded.push(item);
+        resolvedItems.push(item);
+      }
+    }
+
+    if (newlyAdded.length > 0) {
+      setMediaItems((prev) => [...prev, ...newlyAdded]);
+    }
+
+    let cursorTime = Math.max(0, dropStartTime);
+    let incompatibleCount = 0;
+    for (const item of resolvedItems) {
+      const isCompatible =
+        (targetTrack.type === 'video' && (item.type === 'video' || item.type === 'image')) ||
+        (targetTrack.type === 'audio' && item.type === 'audio');
+      if (!isCompatible) {
+        incompatibleCount++;
+        continue;
+      }
+      handleAddToTrack(item, trackId, cursorTime);
+      cursorTime += item.duration;
+    }
+
+    if (incompatibleCount > 0) {
+      alert(
+        'Algunos archivos se agregaron a Medios, pero no coinciden con el tipo de pista donde los soltaste.'
+      );
+    }
+  };
+
   const handleAddTrack = (type: TrackType) => {
+    recordHistory();
     const count = tracks.filter((t) => t.type === type).length + 1;
     const prefix = type === 'video' ? 'Video' : type === 'audio' ? 'Audio' : 'Texto';
     const newTrack: Track = {
@@ -172,6 +498,7 @@ export const App: React.FC = () => {
   };
 
   const handleMoveTrack = (trackId: string, direction: 'up' | 'down') => {
+    recordHistory();
     setTracks((prev) => {
       const idx = prev.findIndex((t) => t.id === trackId);
       if (idx === -1) return prev;
@@ -184,6 +511,7 @@ export const App: React.FC = () => {
   };
 
   const handleRemoveTrack = (trackId: string) => {
+    recordHistory();
     setTracks((prev) => prev.filter((t) => t.id !== trackId));
     setVideoClips((prev) => prev.filter((c) => c.trackId !== trackId));
     setAudioClips((prev) => prev.filter((c) => c.trackId !== trackId));
@@ -223,6 +551,9 @@ export const App: React.FC = () => {
         }))
         .filter((s) => s.duration >= 0.2);
 
+      if (generated.length > 0) {
+        recordHistory();
+      }
       setSubtitles((prev) => [...prev, ...generated]);
       if (generated.length > 0) {
         setSelected({ kind: 'subtitle', id: generated[0].id });
@@ -246,6 +577,7 @@ export const App: React.FC = () => {
       alert('Agrega primero una pista de Texto.');
       return;
     }
+    recordHistory();
     const newSub: SubtitleItem = {
       id: uid('sub'),
       trackId: targetSubTrack.id,
@@ -260,11 +592,13 @@ export const App: React.FC = () => {
 
   const handleSplitSelected = useCallback(() => {
     if (!selected) return;
+    recordHistory();
     if (selected.kind === 'video') {
       const clip = videoClips.find((c) => c.id === selected.id);
       if (!clip) return;
       const offset = currentTime - clip.startTime;
       if (offset <= 0.15 || offset >= clip.duration - 0.15) return;
+      recordHistory();
       const right: VideoClip = {
         ...clip,
         id: uid('vc'),
@@ -282,6 +616,7 @@ export const App: React.FC = () => {
       if (!clip) return;
       const offset = currentTime - clip.startTime;
       if (offset <= 0.15 || offset >= clip.duration - 0.15) return;
+      recordHistory();
       const right: AudioClip = {
         ...clip,
         id: uid('ac'),
@@ -299,6 +634,7 @@ export const App: React.FC = () => {
       if (!sub) return;
       const offset = currentTime - sub.startTime;
       if (offset <= 0.15 || offset >= sub.duration - 0.15) return;
+      recordHistory();
       const right: SubtitleItem = {
         ...sub,
         id: uid('sub'),
@@ -316,6 +652,7 @@ export const App: React.FC = () => {
 
   const handleDeleteSelected = useCallback(() => {
     if (multiSelected.length > 0) {
+      recordHistory();
       const vidIds = new Set(multiSelected.filter((m) => m.kind === 'video').map((m) => m.id));
       const audIds = new Set(multiSelected.filter((m) => m.kind === 'audio').map((m) => m.id));
       const subIds = new Set(multiSelected.filter((m) => m.kind === 'subtitle').map((m) => m.id));
@@ -327,6 +664,7 @@ export const App: React.FC = () => {
       return;
     }
     if (!selected) return;
+    recordHistory();
     if (selected.kind === 'video') {
       setVideoClips((prev) => prev.filter((c) => c.id !== selected.id));
     } else if (selected.kind === 'audio') {
@@ -335,10 +673,11 @@ export const App: React.FC = () => {
       setSubtitles((prev) => prev.filter((s) => s.id !== selected.id));
     }
     setSelected(null);
-  }, [selected, multiSelected]);
+  }, [selected, multiSelected, recordHistory]);
 
   const handleMoveGroup = useCallback(
     (updates: Array<{ kind: 'video' | 'audio' | 'subtitle'; id: string; startTime: number }>) => {
+      if (updates.length > 0) recordContinuousHistory();
       const vidMap = new Map<string, number>();
       const audMap = new Map<string, number>();
       const subMap = new Map<string, number>();
@@ -363,23 +702,48 @@ export const App: React.FC = () => {
         );
       }
     },
+    [recordContinuousHistory]
+  );
+
+  const shortcutHandlers = useMemo(
+    () => ({
+      playPause: () => setIsPlaying((p) => !p),
+      splitClip: handleSplitSelected,
+      deleteSelected: handleDeleteSelected,
+      undo,
+      redo,
+      saveProject: () => {
+        handleSaveProject(false);
+      },
+      openProject: () => {
+        handleOpenProject();
+      },
+    }),
+    [handleSplitSelected, handleDeleteSelected, undo, redo, handleSaveProject, handleOpenProject]
+  );
+
+  useKeyboardShortcuts({
+    shortcuts,
+    handlers: shortcutHandlers,
+    disabled: showWhisperModal || showExport || showShortcuts,
+  });
+
+  const handleChangeShortcut = useCallback(
+    (actionId: ShortcutActionId, binding: ShortcutBinding) => {
+      setShortcuts((prev) => {
+        const next = { ...prev, [actionId]: binding };
+        saveShortcuts(next);
+        return next;
+      });
+    },
     []
   );
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setIsPlaying((p) => !p);
-      } else if (e.code === 'Delete') {
-        handleDeleteSelected();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleDeleteSelected]);
+  const handleResetShortcuts = useCallback(() => {
+    const defaults = getDefaultShortcuts();
+    setShortcuts(defaults);
+    saveShortcuts(defaults);
+  }, []);
 
   const selectedSubtitle =
     selected?.kind === 'subtitle'
@@ -424,9 +788,22 @@ export const App: React.FC = () => {
         <div className="brand">
           <Film size={18} />
           <span>CinemaCW</span>
-          <span className="badge">Local · Whisper · HD</span>
+          <span className="badge">
+            {projectPath ? projectPath.split(/[\\/]/).pop() : 'Local · Whisper · HD'}
+          </span>
+          {saveNotice && <span className="badge">{saveNotice}</span>}
         </div>
         <div className="topbar-actions">
+          <button className="btn btn-sm" onClick={handleOpenProject} title="Abrir proyecto (.ccw)">
+            <FolderOpen size={14} /> Abrir
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={() => handleSaveProject(false)}
+            title="Guardar proyecto (.ccw)"
+          >
+            <Save size={14} /> Guardar
+          </button>
           <button
             className="btn btn-primary"
             disabled={videoClips.length === 0 && audioClips.length === 0}
@@ -447,6 +824,7 @@ export const App: React.FC = () => {
           onImport={handleImport}
           onImportPaths={handleImportPaths}
           onAddToTrack={handleAddToTrack}
+          onRemoveMedia={handleRemoveMedia}
         />
 
         <VideoPreview
@@ -461,6 +839,7 @@ export const App: React.FC = () => {
           subtitles={subtitles}
           selectedSubtitleId={selectedSubtitle?.id || null}
           selectedVideoId={selectedVideo?.id || null}
+          mediaRefreshKey={mediaRefreshKey}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
@@ -469,32 +848,38 @@ export const App: React.FC = () => {
           onChangeAspectRatio={setAspectRatio}
           onChangeFitMode={setFitMode}
           onSelectSubtitle={(id) => setSelected({ kind: 'subtitle', id })}
-          onUpdateVideoClip={(id, patch) =>
-            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-          }
+          onUpdateVideoClip={(id, patch) => {
+            recordContinuousHistory();
+            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+          }}
         />
 
         <StyleInspector
           selectedSubtitle={selectedSubtitle}
           selectedVideo={selectedVideo}
           selectedAudio={selectedAudio}
-          onUpdateSubtitle={(id, patch) =>
-            setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-          }
-          onUpdateSubtitleStyle={(id, stylePatch) =>
+          onUpdateSubtitle={(id, patch) => {
+            recordContinuousHistory();
+            setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+          }}
+          onUpdateSubtitleStyle={(id, stylePatch) => {
+            recordContinuousHistory();
             setSubtitles((prev) =>
               prev.map((s) => (s.id === id ? { ...s, style: { ...s.style, ...stylePatch } } : s))
-            )
-          }
-          onApplyStyleToAll={(style: TextStyle) =>
-            setSubtitles((prev) => prev.map((s) => ({ ...s, style: { ...style } })))
-          }
-          onUpdateVideoClip={(id, patch) =>
-            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-          }
-          onUpdateAudioClip={(id, patch) =>
-            setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-          }
+            );
+          }}
+          onApplyStyleToAll={(style: TextStyle) => {
+            recordHistory();
+            setSubtitles((prev) => prev.map((s) => ({ ...s, style: { ...style } })));
+          }}
+          onUpdateVideoClip={(id, patch) => {
+            recordContinuousHistory();
+            setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+          }}
+          onUpdateAudioClip={(id, patch) => {
+            recordContinuousHistory();
+            setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+          }}
         />
       </main>
 
@@ -519,21 +904,25 @@ export const App: React.FC = () => {
         onMoveTrack={handleMoveTrack}
         onRemoveTrack={handleRemoveTrack}
         onDropMediaOnTrack={handleAddToTrack}
+        onDropExternalFilesOnTrack={handleDropExternalFilesOnTrack}
         onOpenWhisperModal={() => {
           setIsPlaying(false);
           setShowWhisperModal(true);
         }}
         onSplitSelected={handleSplitSelected}
         onDeleteSelected={handleDeleteSelected}
-        onUpdateVideoClip={(id, patch) =>
-          setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-        }
-        onUpdateAudioClip={(id, patch) =>
-          setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-        }
-        onUpdateSubtitle={(id, patch) =>
-          setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-        }
+        onUpdateVideoClip={(id, patch) => {
+          recordContinuousHistory();
+          setVideoClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+        }}
+        onUpdateAudioClip={(id, patch) => {
+          recordContinuousHistory();
+          setAudioClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+        }}
+        onUpdateSubtitle={(id, patch) => {
+          recordContinuousHistory();
+          setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+        }}
         onMoveGroup={handleMoveGroup}
       />
 
@@ -559,6 +948,15 @@ export const App: React.FC = () => {
           onStartExport={handleStartExport}
           progress={exportProgress}
           exporting={exporting}
+        />
+      )}
+
+      {showShortcuts && (
+        <ShortcutsModal
+          shortcuts={shortcuts}
+          onChangeShortcut={handleChangeShortcut}
+          onResetDefaults={handleResetShortcuts}
+          onClose={() => setShowShortcuts(false)}
         />
       )}
     </div>

@@ -13,7 +13,7 @@ export interface MediaItem {
   id: string;
   name: string;
   path: string;
-  type: 'video' | 'audio';
+  type: 'video' | 'image' | 'audio';
   duration: number;
   width?: number;
   height?: number;
@@ -34,6 +34,7 @@ export interface VideoClip {
   volume: number; // 0..1.5
   muted: boolean;
   hasAudio: boolean;
+  isImage?: boolean;
   scale?: number; // % (100 = normal)
   posX?: number; // % offset (-100..100)
   posY?: number; // % offset (-100..100)
@@ -110,4 +111,23 @@ export interface TimelineWhisperOptions {
   audioClips: AudioClip[];
   model: 'tiny' | 'base' | 'small' | 'medium';
   language: 'auto' | 'es' | 'en';
+}
+
+export interface CinemaProjectFile {
+  version: 1;
+  savedAt: string;
+  aspectRatio: AspectRatio;
+  fitMode: FitMode;
+  currentTime: number;
+  mediaItems: MediaItem[];
+  tracks: Track[];
+  videoClips: VideoClip[];
+  audioClips: AudioClip[];
+  subtitles: SubtitleItem[];
+}
+
+export interface LoadedProjectResult {
+  filePath: string;
+  project: CinemaProjectFile;
+  missingMediaPaths: string[];
 }

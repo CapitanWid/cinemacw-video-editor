@@ -1,11 +1,18 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { exportProject, renderTimelineAudioWav } from './ffmpegExporter';
-import type { ExportRequest, MediaItem, TimelineWhisperOptions, WhisperOptions } from '../src/types/editor';
+import type {
+  CinemaProjectFile,
+  ExportRequest,
+  LoadedProjectResult,
+  MediaItem,
+  TimelineWhisperOptions,
+  WhisperOptions,
+} from '../src/types/editor';
 
 const execFileAsync = promisify(execFile);
 
@@ -18,6 +25,30 @@ function buildSpanishMenu() {
     {
       label: 'Archivo',
       submenu: [
+        {
+          label: 'Abrir proyecto...',
+          accelerator: 'CmdOrCtrl+O',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:openProject');
+          },
+        },
+        {
+          label: 'Guardar proyecto',
+          accelerator: 'CmdOrCtrl+S',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:saveProject');
+          },
+        },
+        {
+          label: 'Guardar proyecto como...',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => {
+            mainWindow?.webContents.send('menu:saveProjectAs');
+          },
+        },
+        { type: 'separator' },
         {
           label: 'Importar medios...',
           accelerator: 'CmdOrCtrl+I',
@@ -32,8 +63,22 @@ function buildSpanishMenu() {
     {
       label: 'Editar',
       submenu: [
-        { label: 'Deshacer', role: 'undo' },
-        { label: 'Rehacer', role: 'redo' },
+        {
+          label: 'Deshacer',
+          accelerator: 'CmdOrCtrl+Z',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:undo');
+          },
+        },
+        {
+          label: 'Rehacer',
+          accelerator: 'CmdOrCtrl+Y',
+          registerAccelerator: false,
+          click: () => {
+            mainWindow?.webContents.send('menu:redo');
+          },
+        },
         { type: 'separator' },
         { label: 'Cortar', role: 'cut' },
         { label: 'Copiar', role: 'copy' },
@@ -44,6 +89,13 @@ function buildSpanishMenu() {
     {
       label: 'Ver',
       submenu: [
+        {
+          label: 'Recargar medios',
+          click: () => {
+            mainWindow?.webContents.send('menu:refreshMedia');
+          },
+        },
+        { type: 'separator' },
         { label: 'Recargar', role: 'reload' },
         { label: 'Herramientas de desarrollo', role: 'toggleDevTools' },
         { type: 'separator' },
@@ -52,6 +104,17 @@ function buildSpanishMenu() {
         { label: 'Tamaño real', role: 'resetZoom' },
         { type: 'separator' },
         { label: 'Pantalla completa', role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Configuración',
+      submenu: [
+        {
+          label: 'Atajos de teclado...',
+          click: () => {
+            mainWindow?.webContents.send('menu:openShortcuts');
+          },
+        },
       ],
     },
     {
@@ -109,7 +172,8 @@ app.whenReady().then(() => {
   buildSpanishMenu();
 
   protocol.registerFileProtocol('media', (request, callback) => {
-    const filePath = decodeURIComponent(request.url.replace('media://', ''));
+    const rawUrl = request.url.replace('media://', '').split('?')[0];
+    const filePath = decodeURIComponent(rawUrl);
     callback({ path: filePath });
   });
 
@@ -120,9 +184,61 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  const autosavePath = getAutosavePath();
+  if (fs.existsSync(autosavePath)) {
+    try {
+      fs.unlinkSync(autosavePath);
+    } catch {
+      // Ignoramos si no se pudo limpiar al salir
+    }
+  }
+});
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+function extractImageThumbnail(filePath: string): Promise<string | undefined> {
+  try {
+    const img = nativeImage.createFromPath(filePath);
+    if (!img.isEmpty()) {
+      return Promise.resolve(img.resize({ width: 160 }).toDataURL());
+    }
+  } catch {
+    // Fallback a FFmpeg si nativeImage no soporta el formato (ej. algún WebP)
+  }
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffmpeg',
+      [
+        '-i',
+        filePath,
+        '-frames:v',
+        '1',
+        '-vf',
+        'scale=160:-2,format=yuv420p',
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'mjpeg',
+        'pipe:1',
+      ],
+      { windowsHide: true }
+    );
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (d: Buffer) => chunks.push(d));
+    proc.on('error', () => resolve(undefined));
+    proc.on('close', (code) => {
+      if (code === 0 && chunks.length > 0) {
+        const b64 = Buffer.concat(chunks).toString('base64');
+        resolve(`data:image/jpeg;base64,${b64}`);
+      } else {
+        resolve(undefined);
+      }
+    });
+  });
+}
 
 function extractVideoThumbnail(filePath: string, seekSec: number): Promise<string | undefined> {
   return new Promise((resolve) => {
@@ -161,7 +277,14 @@ function extractVideoThumbnail(filePath: string, seekSec: number): Promise<strin
   });
 }
 
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
+const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.flv', '.ts', '.wmv']);
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.opus', '.wma', '.aiff']);
+const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
+
 async function probeMediaFile(filePath: string): Promise<MediaItem> {
+  const ext = path.extname(filePath).toLowerCase();
+  const isImage = IMAGE_EXTS.has(ext);
   const { stdout } = await execFileAsync('ffprobe', [
     '-v',
     'quiet',
@@ -175,11 +298,19 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
   const streams: Array<{ codec_type: string; width?: number; height?: number }> = info.streams || [];
   const videoStream = streams.find((s) => s.codec_type === 'video');
   const audioStream = streams.find((s) => s.codec_type === 'audio');
-  const rawDuration = Number(info.format?.duration || 5);
-  const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 5;
+  const rawDuration = Number(info.format?.duration || 0);
+  const duration = isImage
+    ? ext === '.gif' && Number.isFinite(rawDuration) && rawDuration > 0.2
+      ? rawDuration
+      : 5
+    : Number.isFinite(rawDuration) && rawDuration > 0
+      ? rawDuration
+      : 5;
 
   let thumbnail: string | undefined;
-  if (videoStream) {
+  if (isImage) {
+    thumbnail = await extractImageThumbnail(filePath);
+  } else if (videoStream) {
     thumbnail = await extractVideoThumbnail(filePath, Math.min(0.5, duration / 2));
     if (!thumbnail) {
       thumbnail = await extractVideoThumbnail(filePath, 0);
@@ -190,18 +321,14 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name: path.basename(filePath),
     path: filePath,
-    type: videoStream ? 'video' : 'audio',
+    type: isImage ? 'image' : videoStream ? 'video' : 'audio',
     duration,
     width: videoStream?.width,
     height: videoStream?.height,
-    hasAudio: Boolean(audioStream),
+    hasAudio: isImage ? false : Boolean(audioStream),
     thumbnail,
   };
 }
-
-const SUPPORTED_EXTS = new Set([
-  '.mp4', '.mov', '.mkv', '.webm', '.avi', '.mp3', '.wav', '.aac', '.m4a', '.ogg',
-]);
 
 async function probeMultiplePaths(filePaths: string[]): Promise<MediaItem[]> {
   const items: MediaItem[] = [];
@@ -221,13 +348,20 @@ async function probeMultiplePaths(filePaths: string[]): Promise<MediaItem[]> {
 ipcMain.handle('media:openDialog', async () => {
   if (!mainWindow) return [];
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Importar videos o audios',
+    title: 'Importar medios (Video, Imagen, GIF o Audio)',
     properties: ['openFile', 'multiSelections'],
     filters: [
       {
-        name: 'Multimedia (Video y Audio)',
-        extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'mp3', 'wav', 'aac', 'm4a', 'ogg'],
+        name: 'Todos los medios soportados',
+        extensions: [
+          'mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'ts', 'wmv',
+          'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif',
+          'mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'opus', 'wma', 'aiff',
+        ],
       },
+      { name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'ts', 'wmv'] },
+      { name: 'Imágenes y GIFs', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] },
+      { name: 'Audios', extensions: ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'opus', 'wma', 'aiff'] },
     ],
   });
   if (result.canceled || result.filePaths.length === 0) return [];
@@ -236,6 +370,19 @@ ipcMain.handle('media:openDialog', async () => {
 
 ipcMain.handle('media:importPaths', async (_evt, filePaths: string[]) => {
   return probeMultiplePaths(filePaths);
+});
+
+ipcMain.handle('media:checkPaths', async (_evt, filePaths: string[]) => {
+  const existing: string[] = [];
+  const missing: string[] = [];
+  for (const fp of filePaths) {
+    if (typeof fp === 'string' && fs.existsSync(fp)) {
+      existing.push(fp);
+    } else if (typeof fp === 'string') {
+      missing.push(fp);
+    }
+  }
+  return { existing, missing };
 });
 
 ipcMain.handle('export:saveDialog', async (_evt, defaultName: string) => {
@@ -361,6 +508,90 @@ ipcMain.handle('whisper:transcribeTimeline', async (_evt, opts: TimelineWhisperO
     if (fs.existsSync(tmpWav)) {
       fs.unlinkSync(tmpWav);
     }
+  }
+});
+
+function getAutosavePath(): string {
+  return path.join(app.getPath('userData'), 'autosave.ccw');
+}
+
+function parseProjectJson(raw: string): {
+  project: CinemaProjectFile;
+  missingMediaPaths: string[];
+} {
+  const parsed = JSON.parse(raw) as Partial<CinemaProjectFile>;
+  if (
+    !parsed ||
+    parsed.version !== 1 ||
+    !Array.isArray(parsed.tracks) ||
+    !Array.isArray(parsed.videoClips) ||
+    !Array.isArray(parsed.audioClips) ||
+    !Array.isArray(parsed.subtitles) ||
+    !Array.isArray(parsed.mediaItems)
+  ) {
+    throw new Error('El archivo no tiene un formato válido de proyecto CinemaCW (.ccw).');
+  }
+
+  const missingMediaPaths = parsed.mediaItems
+    .map((m) => m.path)
+    .filter((p) => typeof p === 'string' && !fs.existsSync(p));
+
+  return {
+    project: parsed as CinemaProjectFile,
+    missingMediaPaths,
+  };
+}
+
+ipcMain.handle('project:saveDialog', async (_evt, defaultName?: string) => {
+  if (!mainWindow) return null;
+  const docsDir = app.getPath('documents');
+  const fileName = defaultName && defaultName.trim().length > 0 ? defaultName : 'proyecto.ccw';
+  const res = await dialog.showSaveDialog(mainWindow, {
+    title: 'Guardar proyecto CinemaCW',
+    defaultPath: path.join(docsDir, fileName),
+    filters: [{ name: 'Proyecto CinemaCW (*.ccw)', extensions: ['ccw'] }],
+  });
+  return res.canceled || !res.filePath ? null : res.filePath;
+});
+
+ipcMain.handle('project:write', async (_evt, filePath: string, data: CinemaProjectFile) => {
+  await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+});
+
+ipcMain.handle('project:openDialog', async (): Promise<LoadedProjectResult | null> => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Abrir proyecto CinemaCW',
+    defaultPath: app.getPath('documents'),
+    properties: ['openFile'],
+    filters: [{ name: 'Proyecto CinemaCW (*.ccw)', extensions: ['ccw'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  const filePath = res.filePaths[0];
+  const raw = await fs.promises.readFile(filePath, 'utf-8');
+  const { project, missingMediaPaths } = parseProjectJson(raw);
+  return { filePath, project, missingMediaPaths };
+});
+
+ipcMain.handle('project:autosaveWrite', async (_evt, data: CinemaProjectFile) => {
+  await fs.promises.writeFile(getAutosavePath(), JSON.stringify(data), 'utf-8');
+});
+
+ipcMain.handle('project:autosaveCheck', async () => {
+  const autosavePath = getAutosavePath();
+  if (!fs.existsSync(autosavePath)) return null;
+  try {
+    const raw = await fs.promises.readFile(autosavePath, 'utf-8');
+    return parseProjectJson(raw);
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('project:autosaveClear', async () => {
+  const autosavePath = getAutosavePath();
+  if (fs.existsSync(autosavePath)) {
+    await fs.promises.unlink(autosavePath);
   }
 });
 

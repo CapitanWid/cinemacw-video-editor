@@ -238,18 +238,27 @@ export async function exportProject(
     return a.startTime - b.startTime;
   });
 
-  // Deduplicate input file paths
-  const inputPaths: string[] = [];
-  const pathToInputIdx = new Map<string, number>();
-  const registerInput = (p: string): number => {
-    if (!pathToInputIdx.has(p)) {
-      pathToInputIdx.set(p, inputPaths.length);
-      inputPaths.push(p);
+  // Deduplicate input file paths (with optional pre-input flags for images/GIFs)
+  const inputSpecs: Array<{ path: string; preArgs: string[] }> = [];
+  const specToInputIdx = new Map<string, number>();
+  const registerInput = (p: string, preArgs: string[] = []): number => {
+    const key = `${preArgs.join(' ')}::${p}`;
+    if (!specToInputIdx.has(key)) {
+      specToInputIdx.set(key, inputSpecs.length);
+      inputSpecs.push({ path: p, preArgs });
     }
-    return pathToInputIdx.get(p)!;
+    return specToInputIdx.get(key)!;
   };
 
-  sortedVideos.forEach((c) => registerInput(c.path));
+  const isGifPath = (p: string) => p.toLowerCase().endsWith('.gif');
+  const isImageClip = (c: VideoClip) =>
+    Boolean(c.isImage) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(c.path);
+  const getVideoPreArgs = (c: VideoClip): string[] => {
+    if (!isImageClip(c)) return [];
+    return isGifPath(c.path) ? ['-ignore_loop', '0'] : ['-loop', '1'];
+  };
+
+  sortedVideos.forEach((c) => registerInput(c.path, getVideoPreArgs(c)));
   req.audioClips.forEach((a) => registerInput(a.path));
 
   const filterParts: string[] = [];
@@ -258,7 +267,7 @@ export async function exportProject(
   let currentVideoLabel = 'base0';
 
   sortedVideos.forEach((clip, idx) => {
-    const inIdx = registerInput(clip.path);
+    const inIdx = registerInput(clip.path, getVideoPreArgs(clip));
     const vLabel = `vc${idx}`;
     const nextBase = `base${idx + 1}`;
     const endTime = clip.startTime + clip.duration;
@@ -329,8 +338,8 @@ export async function exportProject(
   }
 
   const inputArgs: string[] = [];
-  inputPaths.forEach((p) => {
-    inputArgs.push('-i', p);
+  inputSpecs.forEach((spec) => {
+    inputArgs.push(...spec.preArgs, '-i', spec.path);
   });
 
   const filterComplex = filterParts.join(';');

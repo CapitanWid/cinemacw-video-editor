@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Film, Music, Plus } from 'lucide-react';
+import { Download, Film, Image as ImageIcon, Music, Plus, Trash2 } from 'lucide-react';
 import type { MediaItem, Track } from '../types/editor';
 
 interface MediaLibraryProps {
@@ -8,6 +8,7 @@ interface MediaLibraryProps {
   onImport: () => void;
   onImportPaths: (paths: string[]) => void;
   onAddToTrack: (item: MediaItem, trackId: string, startTime?: number) => void;
+  onRemoveMedia: (item: MediaItem) => void;
 }
 
 function formatDuration(sec: number): string {
@@ -22,6 +23,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   onImport,
   onImportPaths,
   onAddToTrack,
+  onRemoveMedia,
 }) => {
   const [dragOverFile, setDragOverFile] = useState(false);
 
@@ -42,7 +44,9 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   };
 
   const compatibleTracks = (item: MediaItem) =>
-    tracks.filter((t) => (item.type === 'video' ? t.type === 'video' : t.type === 'audio'));
+    tracks.filter((t) =>
+      item.type === 'video' || item.type === 'image' ? t.type === 'video' : t.type === 'audio'
+    );
 
   return (
     <aside
@@ -66,7 +70,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       <div className="media-list">
         {mediaItems.length === 0 ? (
           <div className="empty-hint">
-            Arrastra aquí tus videos o audios desde Windows, o haz clic en <strong>Importar</strong>.
+            Arrastra aquí tus videos, imágenes, GIFs o audios desde Windows, o haz clic en{' '}
+            <strong>Importar</strong>.
           </div>
         ) : (
           mediaItems.map((item) => {
@@ -92,10 +97,16 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                     />
                   ) : (
                     <span className="media-icon-box">
-                      {item.type === 'video' ? <Film size={18} /> : <Music size={18} />}
+                      {item.type === 'video' ? (
+                        <Film size={18} />
+                      ) : item.type === 'image' ? (
+                        <ImageIcon size={18} />
+                      ) : (
+                        <Music size={18} />
+                      )}
                     </span>
                   )}
-                  <div className="media-info">
+                  <div className="media-info" style={{ flex: 1, minWidth: 0 }}>
                     <div className="media-name" title={item.name}>
                       {item.name}
                     </div>
@@ -104,6 +115,25 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                       {item.width && item.height ? ` · ${item.width}x${item.height}` : ''}
                     </div>
                   </div>
+                  <button
+                    className="btn btn-xs"
+                    style={{
+                      marginLeft: 'auto',
+                      alignSelf: 'flex-start',
+                      padding: '3px 5px',
+                      color: '#ef4444',
+                      borderColor: 'rgba(239, 68, 68, 0.35)',
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      flexShrink: 0,
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveMedia(item);
+                    }}
+                    title="Eliminar de Medios"
+                  >
+                    <Trash2 size={12} />
+                  </button>
                 </div>
                 <div className="media-actions">
                   {targets.map((t) => (

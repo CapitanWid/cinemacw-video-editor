@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
+  CinemaProjectFile,
   ExportRequest,
+  LoadedProjectResult,
   MediaItem,
   TimelineWhisperOptions,
   WhisperOptions,
@@ -10,6 +12,7 @@ import type {
 export interface ElectronAPI {
   openMediaDialog: () => Promise<MediaItem[]>;
   importPaths: (filePaths: string[]) => Promise<MediaItem[]>;
+  checkMediaPaths: (filePaths: string[]) => Promise<{ existing: string[]; missing: string[] }>;
   getPathForFile: (file: File) => string;
   saveExportDialog: (defaultName: string) => Promise<string | null>;
   runWhisper: (opts: WhisperOptions) => Promise<{ language: string; segments: WhisperSegment[] }>;
@@ -20,11 +23,25 @@ export interface ElectronAPI {
   onWhisperStatus: (cb: (msg: string) => void) => () => void;
   exportVideo: (req: ExportRequest) => Promise<string>;
   onExportProgress: (cb: (pct: number) => void) => () => void;
+  onOpenShortcuts: (cb: () => void) => () => void;
+  onUndo: (cb: () => void) => () => void;
+  onRedo: (cb: () => void) => () => void;
+  saveProjectDialog: (defaultName?: string) => Promise<string | null>;
+  writeProjectFile: (filePath: string, data: CinemaProjectFile) => Promise<void>;
+  openProjectDialog: () => Promise<LoadedProjectResult | null>;
+  writeAutosave: (data: CinemaProjectFile) => Promise<void>;
+  checkAutosave: () => Promise<{ project: CinemaProjectFile; missingMediaPaths: string[] } | null>;
+  clearAutosave: () => Promise<void>;
+  onOpenProject: (cb: () => void) => () => void;
+  onSaveProject: (cb: () => void) => () => void;
+  onSaveProjectAs: (cb: () => void) => () => void;
+  onRefreshMedia: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
   openMediaDialog: () => ipcRenderer.invoke('media:openDialog'),
   importPaths: (filePaths: string[]) => ipcRenderer.invoke('media:importPaths', filePaths),
+  checkMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:checkPaths', filePaths),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   saveExportDialog: (defaultName: string) => ipcRenderer.invoke('export:saveDialog', defaultName),
   runWhisper: (opts: WhisperOptions) => ipcRenderer.invoke('whisper:transcribe', opts),
@@ -41,6 +58,49 @@ const api: ElectronAPI = {
     const handler = (_: unknown, pct: number) => cb(pct);
     ipcRenderer.on('export:progress', handler);
     return () => ipcRenderer.removeListener('export:progress', handler);
+  },
+  onOpenShortcuts: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:openShortcuts', handler);
+    return () => ipcRenderer.removeListener('menu:openShortcuts', handler);
+  },
+  onUndo: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:undo', handler);
+    return () => ipcRenderer.removeListener('menu:undo', handler);
+  },
+  onRedo: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:redo', handler);
+    return () => ipcRenderer.removeListener('menu:redo', handler);
+  },
+  saveProjectDialog: (defaultName?: string) =>
+    ipcRenderer.invoke('project:saveDialog', defaultName),
+  writeProjectFile: (filePath: string, data: CinemaProjectFile) =>
+    ipcRenderer.invoke('project:write', filePath, data),
+  openProjectDialog: () => ipcRenderer.invoke('project:openDialog'),
+  writeAutosave: (data: CinemaProjectFile) => ipcRenderer.invoke('project:autosaveWrite', data),
+  checkAutosave: () => ipcRenderer.invoke('project:autosaveCheck'),
+  clearAutosave: () => ipcRenderer.invoke('project:autosaveClear'),
+  onOpenProject: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:openProject', handler);
+    return () => ipcRenderer.removeListener('menu:openProject', handler);
+  },
+  onSaveProject: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:saveProject', handler);
+    return () => ipcRenderer.removeListener('menu:saveProject', handler);
+  },
+  onSaveProjectAs: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:saveProjectAs', handler);
+    return () => ipcRenderer.removeListener('menu:saveProjectAs', handler);
+  },
+  onRefreshMedia: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:refreshMedia', handler);
+    return () => ipcRenderer.removeListener('menu:refreshMedia', handler);
   },
 };
 

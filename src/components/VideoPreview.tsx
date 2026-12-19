@@ -23,6 +23,7 @@ interface VideoPreviewProps {
   subtitles: SubtitleItem[];
   selectedSubtitleId: string | null;
   selectedVideoId: string | null;
+  mediaRefreshKey?: number;
   onTogglePlay: () => void;
   onSeek: (t: number) => void;
   onChangeAspectRatio: (ar: AspectRatio) => void;
@@ -31,8 +32,9 @@ interface VideoPreviewProps {
   onUpdateVideoClip: (id: string, patch: Partial<VideoClip>) => void;
 }
 
-function toFileUrl(filePath: string): string {
-  return `file:///${filePath.replace(/\\/g, '/')}`;
+function toFileUrl(filePath: string, refreshKey = 0): string {
+  const base = `file:///${filePath.replace(/\\/g, '/')}`;
+  return refreshKey > 0 ? `${base}?v=${refreshKey}` : base;
 }
 
 function formatTimecode(sec: number): string {
@@ -57,7 +59,13 @@ interface TrackVideoLayerProps {
   currentTime: number;
   isPlaying: boolean;
   fitMode: FitMode;
+  refreshKey: number;
   onMouseDownMove?: (e: React.MouseEvent, clip: VideoClip) => void;
+}
+
+function isImageClip(clip: VideoClip | null): boolean {
+  if (!clip) return false;
+  return Boolean(clip.isImage) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(clip.path);
 }
 
 const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
@@ -66,11 +74,14 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
   currentTime,
   isPlaying,
   fitMode,
+  refreshKey,
   onMouseDownMove,
 }) => {
   const vidRef = useRef<HTMLVideoElement>(null);
+  const clipIsImage = isImageClip(clip);
 
   useEffect(() => {
+    if (clipIsImage) return;
     const vid = vidRef.current;
     if (!vid) return;
 
@@ -79,10 +90,12 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
       return;
     }
 
-    const expectedSrc = toFileUrl(clip.path);
-    if (vid.dataset.clipId !== clip.id) {
+    const expectedSrc = toFileUrl(clip.path, refreshKey);
+    if (vid.dataset.clipId !== clip.id || vid.dataset.refreshKey !== String(refreshKey)) {
       vid.src = expectedSrc;
       vid.dataset.clipId = clip.id;
+      vid.dataset.refreshKey = String(refreshKey);
+      vid.load();
     }
 
     vid.volume = isActive && !clip.muted ? Math.min(1, clip.volume) : 0;
@@ -107,13 +120,36 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
     } else {
       if (!vid.paused) vid.pause();
     }
-  }, [clip, isActive, currentTime, isPlaying]);
+  }, [clip, clipIsImage, isActive, currentTime, isPlaying, refreshKey]);
 
   if (!clip) return null;
 
   const scale = clip.scale ?? 100;
   const posX = clip.posX ?? 0;
   const posY = clip.posY ?? 0;
+
+  if (clipIsImage) {
+    return (
+      <img
+        src={toFileUrl(clip.path, refreshKey)}
+        alt={clip.name}
+        draggable={false}
+        className={`preview-video-layer ${fitMode === 'cover' ? 'fit-cover' : 'fit-contain'}`}
+        style={{
+          opacity: isActive ? 1 : 0,
+          pointerEvents: isActive ? 'auto' : 'none',
+          cursor: isActive ? 'move' : 'default',
+          transform: `translate(${posX}%, ${posY}%) scale(${scale / 100})`,
+          transformOrigin: 'center center',
+        }}
+        onMouseDown={(e) => {
+          if (isActive && onMouseDownMove) {
+            onMouseDownMove(e, clip);
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <video
@@ -149,6 +185,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   subtitles,
   selectedSubtitleId,
   selectedVideoId,
+  mediaRefreshKey = 0,
   onTogglePlay,
   onSeek,
   onChangeAspectRatio,
@@ -405,18 +442,19 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
               currentTime={currentTime}
               isPlaying={isPlaying}
               fitMode={fitMode}
+              refreshKey={mediaRefreshKey}
               onMouseDownMove={handleDragVideoInPreview}
             />
           ))}
 
           {audioClips.map((ac) => (
             <audio
-              key={ac.id}
+              key={`${ac.id}_${mediaRefreshKey}`}
               ref={(el) => {
                 if (el) audioRefs.current.set(ac.id, el);
                 else audioRefs.current.delete(ac.id);
               }}
-              src={toFileUrl(ac.path)}
+              src={toFileUrl(ac.path, mediaRefreshKey)}
               preload="auto"
             />
           ))}

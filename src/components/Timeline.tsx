@@ -35,6 +35,7 @@ interface TimelineProps {
   onMoveTrack: (trackId: string, direction: 'up' | 'down') => void;
   onRemoveTrack: (trackId: string) => void;
   onDropMediaOnTrack: (item: MediaItem, trackId: string, startTime: number) => void;
+  onDropExternalFilesOnTrack?: (paths: string[], trackId: string, startTime: number) => void;
   onOpenWhisperModal: () => void;
   onSplitSelected: () => void;
   onDeleteSelected: () => void;
@@ -84,6 +85,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onMoveTrack,
   onRemoveTrack,
   onDropMediaOnTrack,
+  onDropExternalFilesOnTrack,
   onOpenWhisperModal,
   onSplitSelected,
   onDeleteSelected,
@@ -97,6 +99,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const headersRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
 
@@ -389,17 +392,32 @@ export const Timeline: React.FC<TimelineProps> = ({
   const handleLaneDrop = (e: React.DragEvent, track: Track) => {
     e.preventDefault();
     setDragOverTrackId(null);
-    const mediaId = e.dataTransfer.getData('application/x-cinemacw-media');
-    if (!mediaId || !lanesRef.current) return;
-    const item = mediaItems.find((m) => m.id === mediaId);
-    if (!item) return;
-
-    if (item.type === 'video' && track.type !== 'video') return;
-    if (item.type === 'audio' && track.type !== 'audio') return;
+    if (!lanesRef.current) return;
 
     const rect = lanesRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left + lanesRef.current.scrollLeft;
     const dropTime = Math.max(0, x / pxPerSec);
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && onDropExternalFilesOnTrack) {
+      const paths: string[] = [];
+      for (let i = 0; i < e.dataTransfer.files.length; i++) {
+        const p = window.electronAPI.getPathForFile(e.dataTransfer.files[i]);
+        if (p) paths.push(p);
+      }
+      if (paths.length > 0) {
+        onDropExternalFilesOnTrack(paths, track.id, dropTime);
+      }
+      return;
+    }
+
+    const mediaId = e.dataTransfer.getData('application/x-cinemacw-media');
+    if (!mediaId) return;
+    const item = mediaItems.find((m) => m.id === mediaId);
+    if (!item) return;
+
+    if ((item.type === 'video' || item.type === 'image') && track.type !== 'video') return;
+    if (item.type === 'audio' && track.type !== 'audio') return;
+
     onDropMediaOnTrack(item, track.id, dropTime);
   };
 
@@ -496,7 +514,15 @@ export const Timeline: React.FC<TimelineProps> = ({
       </div>
 
       <div className="timeline-body">
-        <div className="track-headers">
+        <div
+          className="track-headers"
+          ref={headersRef}
+          onScroll={() => {
+            if (headersRef.current && lanesRef.current) {
+              lanesRef.current.scrollTop = headersRef.current.scrollTop;
+            }
+          }}
+        >
           <div className="ruler-corner">Capas / Tiempo</div>
           {tracks.map((track, idx) => {
             const labelCls =
@@ -543,7 +569,15 @@ export const Timeline: React.FC<TimelineProps> = ({
           })}
         </div>
 
-        <div className="timeline-lanes-scroll" ref={lanesRef}>
+        <div
+          className="timeline-lanes-scroll"
+          ref={lanesRef}
+          onWheel={(e) => {
+            if (headersRef.current && e.deltaY !== 0) {
+              headersRef.current.scrollTop += e.deltaY;
+            }
+          }}
+        >
           <div
             ref={canvasRef}
             className="timeline-lanes-canvas"
@@ -567,7 +601,10 @@ export const Timeline: React.FC<TimelineProps> = ({
                   data-track-type={track.type}
                   className={`track-lane ${track.type}-lane ${isDropTarget ? 'lane-drop-hover' : ''}`}
                   onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes('application/x-cinemacw-media')) {
+                    if (
+                      e.dataTransfer.types.includes('application/x-cinemacw-media') ||
+                      (track.type !== 'subtitle' && e.dataTransfer.types.includes('Files'))
+                    ) {
                       e.preventDefault();
                       setDragOverTrackId(track.id);
                     }

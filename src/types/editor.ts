@@ -131,3 +131,13 @@ export interface LoadedProjectResult {
   project: CinemaProjectFile;
   missingMediaPaths: string[];
 }
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  htmlUrl: string;
+  downloadUrl: string;
+  hasUpdate: boolean;
+}

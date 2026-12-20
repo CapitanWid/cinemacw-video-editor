@@ -3,7 +3,7 @@
 Requerimientos no funcionales inferidos de la arquitectura, dependencias y decisiones técnicas del código actual.
 
 ## RNF-01: Privacidad y Funcionamiento Offline
-- Toda la edición, generación de subtítulos (Whisper local) y renderizado (FFmpeg) debe ejecutarse localmente en el equipo del usuario sin enviar archivos multimedia a servidores externos *(salvo la descarga inicial automática de pesos de modelos Whisper si no están en caché)*.
+- Toda la edición, generación de subtítulos (Whisper local) y renderizado (FFmpeg) debe ejecutarse localmente en el equipo del usuario sin enviar archivos multimedia a servidores externos *(salvo la descarga inicial automática de pesos de modelos Whisper si no están en caché, y la consulta opcional de solo lectura a la API pública de GitHub Releases para verificar actualizaciones, la cual falla en silencio sin conexión)*.
 
 ## RNF-02: Portabilidad y Empaquetado Autónomo (Windows)
 - La aplicación debe distribuirse como un instalador `.exe` para Windows x64 (`electron-builder` NSIS) que incluya embebidos `ffmpeg.exe`, `ffprobe.exe` y el ejecutable autónomo de Whisper (`transcribe_whisper.exe`), sin exigir al usuario final instalar Node.js, Python, `pip` ni FFmpeg manualmente.

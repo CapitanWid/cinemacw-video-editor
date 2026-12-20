@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -12,6 +12,7 @@ import type {
   LoadedProjectResult,
   MediaItem,
   TimelineWhisperOptions,
+  UpdateInfo,
   WhisperOptions,
 } from '../src/types/editor';
 
@@ -129,13 +130,38 @@ function buildSpanishMenu() {
       label: 'Ayuda',
       submenu: [
         {
+          label: 'Buscar actualizaciones...',
+          click: () => {
+            mainWindow?.webContents.send('menu:checkUpdates');
+          },
+        },
+        {
+          label: 'Actualizar',
+          submenu: [
+            {
+              label: 'Descarga directa (.exe)',
+              click: async () => {
+                const info = await checkForUpdates();
+                await shell.openExternal(info?.downloadUrl || GITHUB_RELEASES_PAGE);
+              },
+            },
+            {
+              label: 'Abrir Releases en GitHub',
+              click: async () => {
+                await shell.openExternal(GITHUB_RELEASES_PAGE);
+              },
+            },
+          ],
+        },
+        { type: 'separator' },
+        {
           label: 'Acerca de CinemaCW',
           click: () => {
             if (!mainWindow) return;
             dialog.showMessageBox(mainWindow, {
               type: 'info',
               title: 'Acerca de CinemaCW',
-              message: 'CinemaCW — Editor de Video Local',
+              message: `CinemaCW v${app.getVersion()} — Editor de Video Local`,
               detail: 'Edición multipista en formato horizontal y vertical, exportación HD con FFmpeg y subtítulos locales con Whisper.',
             });
           },
@@ -587,6 +613,76 @@ ipcMain.handle('project:autosaveClear', async () => {
   const autosavePath = getAutosavePath();
   if (fs.existsSync(autosavePath)) {
     await fs.promises.unlink(autosavePath);
+  }
+});
+
+const GITHUB_RELEASES_API =
+  'https://api.github.com/repos/CapitanWid/cinemacw-video-editor/releases/latest';
+const GITHUB_RELEASES_PAGE = 'https://github.com/CapitanWid/cinemacw-video-editor/releases';
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+async function checkForUpdates(): Promise<UpdateInfo | null> {
+  try {
+    const res = await fetch(GITHUB_RELEASES_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'CinemaCW-Updater',
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      html_url?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+    const rawTag = (data.tag_name || '').trim();
+    if (!rawTag) return null;
+
+    const currentVersion = app.getVersion();
+    const latestVersion = rawTag.replace(/^v/i, '');
+    const exeAsset = data.assets?.find(
+      (a) => a.browser_download_url && a.name?.toLowerCase().endsWith('.exe')
+    );
+    const htmlUrl = data.html_url || GITHUB_RELEASES_PAGE;
+    const downloadUrl = exeAsset?.browser_download_url || htmlUrl;
+
+    return {
+      currentVersion,
+      latestVersion,
+      releaseName: data.name || `CinemaCW v${latestVersion}`,
+      releaseNotes: (data.body || '').trim(),
+      htmlUrl,
+      downloadUrl,
+      hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle('app:checkUpdates', async () => {
+  return checkForUpdates();
+});
+
+ipcMain.handle('app:openExternal', async (_evt, url: string) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    await shell.openExternal(url);
   }
 });
 

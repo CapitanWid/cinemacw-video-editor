@@ -5,6 +5,7 @@ import { MediaLibrary } from './components/MediaLibrary';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { StyleInspector } from './components/StyleInspector';
 import { SelectedItemRef, SelectedTarget, Timeline } from './components/Timeline';
+import { UpdateModal } from './components/UpdateModal';
 import { VideoPreview } from './components/VideoPreview';
 import { WhisperModal } from './components/WhisperModal';
 import {
@@ -28,6 +29,7 @@ import type {
   TextStyle,
   Track,
   TrackType,
+  UpdateInfo,
   VideoClip,
   WhisperOptions,
 } from './types/editor';
@@ -74,6 +76,8 @@ export const App: React.FC = () => {
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [missingMediaPaths, setMissingMediaPaths] = useState<string[]>([]);
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
 
   const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
     setMediaItems(snapshot.mediaItems);
@@ -168,6 +172,35 @@ export const App: React.FC = () => {
     }
   }, [applyLoadedProject]);
 
+  const handleManualCheckUpdates = useCallback(async () => {
+    const info = await window.electronAPI.checkForUpdates();
+    if (!info) {
+      alert('No se pudo verificar actualizaciones. Revisa tu conexión a internet.');
+      return;
+    }
+    setUpdateInfo(info);
+    if (info.hasUpdate) {
+      setShowUpdateModal(true);
+    } else {
+      alert(`Ya tienes la última versión instalada (v${info.currentVersion}).`);
+    }
+  }, []);
+
+  // Comprobar actualizaciones automáticamente al abrir la app
+  useEffect(() => {
+    let active = true;
+    window.electronAPI.checkForUpdates().then((info) => {
+      if (!active || !info) return;
+      setUpdateInfo(info);
+      if (info.hasUpdate) {
+        setShowUpdateModal(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Comprobar autoguardado de recuperación al iniciar
   useEffect(() => {
     let active = true;
@@ -250,6 +283,9 @@ export const App: React.FC = () => {
     const offRefreshMedia = window.electronAPI.onRefreshMedia(() => {
       handleRefreshMedia(false);
     });
+    const offCheckUpdates = window.electronAPI.onCheckUpdates(() => {
+      handleManualCheckUpdates();
+    });
     return () => {
       offWhisper();
       offExport();
@@ -260,8 +296,9 @@ export const App: React.FC = () => {
       offSaveProject();
       offSaveProjectAs();
       offRefreshMedia();
+      offCheckUpdates();
     };
-  }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia]);
+  }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia, handleManualCheckUpdates]);
 
   // Bucle de reproducción
   const lastFrameRef = useRef<number | null>(null);
@@ -725,7 +762,7 @@ export const App: React.FC = () => {
   useKeyboardShortcuts({
     shortcuts,
     handlers: shortcutHandlers,
-    disabled: showWhisperModal || showExport || showShortcuts,
+    disabled: showWhisperModal || showExport || showShortcuts || showUpdateModal,
   });
 
   const handleChangeShortcut = useCallback(
@@ -794,6 +831,21 @@ export const App: React.FC = () => {
           {saveNotice && <span className="badge">{saveNotice}</span>}
         </div>
         <div className="topbar-actions">
+          {updateInfo?.hasUpdate && (
+            <button
+              className="btn btn-sm"
+              style={{
+                background: '#dc2626',
+                borderColor: '#ef4444',
+                color: '#ffffff',
+                fontWeight: 600,
+              }}
+              onClick={() => setShowUpdateModal(true)}
+              title={`Nueva versión disponible: v${updateInfo.latestVersion}`}
+            >
+              Actualizar
+            </button>
+          )}
           <button className="btn btn-sm" onClick={handleOpenProject} title="Abrir proyecto (.ccw)">
             <FolderOpen size={14} /> Abrir
           </button>
@@ -957,6 +1009,21 @@ export const App: React.FC = () => {
           onChangeShortcut={handleChangeShortcut}
           onResetDefaults={handleResetShortcuts}
           onClose={() => setShowShortcuts(false)}
+        />
+      )}
+
+      {showUpdateModal && updateInfo && (
+        <UpdateModal
+          info={updateInfo}
+          onDownloadDirect={() => {
+            window.electronAPI.openExternalUrl(updateInfo.downloadUrl);
+            setShowUpdateModal(false);
+          }}
+          onOpenReleases={() => {
+            window.electronAPI.openExternalUrl(updateInfo.htmlUrl);
+            setShowUpdateModal(false);
+          }}
+          onClose={() => setShowUpdateModal(false)}
         />
       )}
     </div>

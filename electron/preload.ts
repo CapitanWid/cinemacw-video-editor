@@ -5,6 +5,7 @@ import type {
   LoadedProjectResult,
   MediaItem,
   TimelineWhisperOptions,
+  UpdateInfo,
   WhisperOptions,
   WhisperSegment,
 } from '../src/types/editor';
@@ -36,6 +37,9 @@ export interface ElectronAPI {
   onSaveProject: (cb: () => void) => () => void;
   onSaveProjectAs: (cb: () => void) => () => void;
   onRefreshMedia: (cb: () => void) => () => void;
+  checkForUpdates: () => Promise<UpdateInfo | null>;
+  openExternalUrl: (url: string) => Promise<void>;
+  onCheckUpdates: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -101,6 +105,13 @@ const api: ElectronAPI = {
     const handler = () => cb();
     ipcRenderer.on('menu:refreshMedia', handler);
     return () => ipcRenderer.removeListener('menu:refreshMedia', handler);
+  },
+  checkForUpdates: () => ipcRenderer.invoke('app:checkUpdates'),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('app:openExternal', url),
+  onCheckUpdates: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:checkUpdates', handler);
+    return () => ipcRenderer.removeListener('menu:checkUpdates', handler);
   },
 };
 

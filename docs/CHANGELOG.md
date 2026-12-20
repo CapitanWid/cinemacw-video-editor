@@ -8,6 +8,11 @@ Todos los cambios relevantes del proyecto se documentan en este archivo siguiend
   - Integración de `ffmpeg-static` y `ffprobe-static` con `asarUnpack`.
   - Compilación de `scripts/transcribe_whisper.py` en binario independiente (`transcribe_whisper.exe`) mediante PyInstaller (`npm run build:whisper`) incluido en `extraResources`.
   - Módulo `electron/binPaths.ts` para resolver dinámicamente `ffmpeg`, `ffprobe` y `transcribe_whisper.exe` tanto en desarrollo como en el `.exe` instalado.
+- **Notificador de actualizaciones (GitHub Releases):**
+  - Consulta automática al iniciar a `releases/latest` de GitHub (`CapitanWid/cinemacw-video-editor`) comparando `tag_name` contra `app.getVersion()`.
+  - Modal de actualización con notas de la versión, botón **Descargar ahora** (descarga directa del `.exe`), **Ver en GitHub** y **"Ahorita no, joven"**.
+  - Botón rojo **Actualizar** en la barra superior (antes de **Abrir**) visible únicamente cuando existe una versión más reciente.
+  - Opciones en **Ayuda → Buscar actualizaciones...**, **Ayuda → Actualizar** (*Descarga directa (.exe)* / *Abrir Releases en GitHub*) y versión visible en **Acerca de CinemaCW**.
 
 ## [1.0.1] — Corrección de script Whisper en instalador
 ### Corregido

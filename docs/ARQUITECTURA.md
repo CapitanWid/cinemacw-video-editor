@@ -29,7 +29,7 @@ flowchart LR
     - `VideoPreview.tsx`: previsualización multipista en tiempo real (`16:9` / `9:16`), reproducción sincronizada y posicionamiento visual.
     - `Timeline.tsx`: pistas, regla de tiempo fija, cabezal (*playhead*), recorte, arrastre en grupo y selección múltiple.
     - `StyleInspector.tsx`: edición de texto, estilos de subtítulos (presets) y propiedades de clips (volumen, escala, posición).
-    - `WhisperModal.tsx`, `ExportModal.tsx`, `ShortcutsModal.tsx`: diálogos modales de subtítulos, exportación y atajos.
+    - `WhisperModal.tsx`, `ExportModal.tsx`, `ShortcutsModal.tsx`, `UpdateModal.tsx`: diálogos modales de subtítulos, exportación, atajos y aviso de actualizaciones.
   - `config/shortcuts.ts`: definición de acciones, formateo, comparación por `KeyboardEvent.code` y persistencia en `localStorage`.
   - `hooks/`:
     - `useKeyboardShortcuts.ts`: listener global con pausa en modales y campos editables.

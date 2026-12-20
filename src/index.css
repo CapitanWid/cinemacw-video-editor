@@ -486,7 +486,9 @@ input[type='range'] {
 .preview-subtitle {
   position: absolute;
   left: 50%;
-  max-width: 88%;
+  width: max-content;
+  max-width: 92%;
+  box-sizing: border-box;
   text-align: center;
   line-height: 1.25;
   white-space: pre-wrap;

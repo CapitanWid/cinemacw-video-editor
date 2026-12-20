@@ -22,7 +22,8 @@ export interface ElectronAPI {
   ) => Promise<{ language: string; segments: WhisperSegment[]; cancelled?: boolean }>;
   cancelWhisper: () => Promise<void>;
   onWhisperStatus: (cb: (msg: string) => void) => () => void;
-  exportVideo: (req: ExportRequest) => Promise<string>;
+  exportVideo: (req: ExportRequest) => Promise<string | null>;
+  cancelExport: () => Promise<void>;
   onExportProgress: (cb: (pct: number) => void) => () => void;
   onOpenShortcuts: (cb: () => void) => () => void;
   onUndo: (cb: () => void) => () => void;
@@ -58,6 +59,7 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener('whisper:status', handler);
   },
   exportVideo: (req: ExportRequest) => ipcRenderer.invoke('export:run', req),
+  cancelExport: () => ipcRenderer.invoke('export:cancel'),
   onExportProgress: (cb: (pct: number) => void) => {
     const handler = (_: unknown, pct: number) => cb(pct);
     ipcRenderer.on('export:progress', handler);

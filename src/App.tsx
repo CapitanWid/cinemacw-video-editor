@@ -819,6 +819,12 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleCancelExport = async () => {
+    await window.electronAPI.cancelExport();
+    setExporting(false);
+    setExportProgress(0);
+  };
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -998,6 +1004,7 @@ export const App: React.FC = () => {
           fitMode={fitMode}
           onClose={() => setShowExport(false)}
           onStartExport={handleStartExport}
+          onCancelExport={handleCancelExport}
           progress={exportProgress}
           exporting={exporting}
         />

@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -109,9 +109,32 @@ function parseTimeToSeconds(timeStr: string): number {
   return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
 }
 
-function runFfmpeg(args: string[], totalDuration: number, onProgress: (pct: number) => void): Promise<void> {
+let activeExportProc: ChildProcess | null = null;
+let exportCancelled = false;
+
+export function cancelActiveExport(): void {
+  exportCancelled = true;
+  if (activeExportProc && activeExportProc.pid) {
+    try {
+      spawn('taskkill', ['/pid', String(activeExportProc.pid), '/T', '/F'], { windowsHide: true });
+    } catch {
+      activeExportProc.kill();
+    }
+    activeExportProc = null;
+  }
+}
+
+function runFfmpeg(
+  args: string[],
+  totalDuration: number,
+  onProgress: (pct: number) => void,
+  trackForCancel = false
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const proc = spawn(getFfmpegPath(), args, { windowsHide: true });
+    if (trackForCancel) {
+      activeExportProc = proc;
+    }
     let stderrTail = '';
 
     proc.stderr.on('data', (chunk: Buffer) => {
@@ -126,8 +149,16 @@ function runFfmpeg(args: string[], totalDuration: number, onProgress: (pct: numb
       }
     });
 
-    proc.on('error', (err) => reject(err));
+    proc.on('error', (err) => {
+      if (trackForCancel && activeExportProc === proc) activeExportProc = null;
+      reject(err);
+    });
     proc.on('close', (code) => {
+      if (trackForCancel && activeExportProc === proc) activeExportProc = null;
+      if (exportCancelled && trackForCancel) {
+        reject(new Error('EXPORT_CANCELLED'));
+        return;
+      }
       if (code === 0) {
         onProgress(100);
         resolve();
@@ -220,7 +251,8 @@ export async function renderTimelineAudioWav(
 export async function exportProject(
   req: ExportRequest,
   onProgress: (pct: number) => void
-): Promise<string> {
+): Promise<string | null> {
+  exportCancelled = false;
   const { width, height } = getResolution(req.aspectRatio, req.resolution);
 
   const maxVideo = req.videoClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
@@ -372,11 +404,33 @@ export async function exportProject(
 
   try {
     try {
-      await runFfmpeg(buildArgs('h264_nvenc'), totalDuration, onProgress);
-    } catch {
-      await runFfmpeg(buildArgs('libx264'), totalDuration, onProgress);
+      await runFfmpeg(buildArgs('h264_nvenc'), totalDuration, onProgress, true);
+    } catch (err) {
+      if (exportCancelled || (err instanceof Error && err.message === 'EXPORT_CANCELLED')) {
+        if (fs.existsSync(req.outputPath)) {
+          try {
+            fs.unlinkSync(req.outputPath);
+          } catch {
+            // Ignoramos si el archivo parcial no pudo eliminarse
+          }
+        }
+        return null;
+      }
+      await runFfmpeg(buildArgs('libx264'), totalDuration, onProgress, true);
     }
     return req.outputPath;
+  } catch (err) {
+    if (exportCancelled || (err instanceof Error && err.message === 'EXPORT_CANCELLED')) {
+      if (fs.existsSync(req.outputPath)) {
+        try {
+          fs.unlinkSync(req.outputPath);
+        } catch {
+          // Ignoramos si el archivo parcial no pudo eliminarse
+        }
+      }
+      return null;
+    }
+    throw err;
   } finally {
     if (tmpAssPath && fs.existsSync(tmpAssPath)) {
       fs.unlinkSync(tmpAssPath);

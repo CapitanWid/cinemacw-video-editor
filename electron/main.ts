@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { getFfmpegPath, getFfprobePath, getWhisperCommand } from './binPaths';
-import { exportProject, renderTimelineAudioWav } from './ffmpegExporter';
+import { cancelActiveExport, exportProject, renderTimelineAudioWav } from './ffmpegExporter';
 import type {
   CinemaProjectFile,
   ExportRequest,
@@ -692,4 +692,8 @@ ipcMain.handle('export:run', async (_evt, req: ExportRequest) => {
       mainWindow.webContents.send('export:progress', pct);
     }
   });
+});
+
+ipcMain.handle('export:cancel', async () => {
+  cancelActiveExport();
 });

@@ -1,0 +1,46 @@
+# Requerimientos Funcionales — CinemaCW
+
+Requerimientos funcionales inferidos del estado actual implementado en el código fuente.
+
+## RF-01: Importación y Gestión de Medios
+- **RF-01.1:** El sistema debe permitir importar archivos multimedia desde el menú/botón **Importar** o arrastrando archivos desde el Explorador de Windows hacia el panel **Medios** o directamente sobre una pista de la línea de tiempo.
+- **RF-01.2:** El sistema debe soportar:
+  - **Video:** `.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`, `.m4v`, `.flv`, `.ts`, `.wmv`.
+  - **Imágenes y GIFs:** `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`.
+  - **Audio:** `.mp3`, `.wav`, `.aac`, `.m4a`, `.ogg`, `.flac`, `.opus`, `.wma`, `.aiff`.
+- **RF-01.3:** El sistema debe extraer metadatos (duración, dimensiones, presencia de audio) y generar miniaturas visuales para videos, imágenes y GIFs.
+- **RF-01.4:** El sistema debe evitar duplicados en la biblioteca de Medios comparando rutas normalizadas.
+- **RF-01.5:** El sistema debe permitir eliminar medios de la biblioteca con comportamiento híbrido: eliminación inmediata si no están en uso, o confirmación explícita si están vinculados a clips en el timeline (eliminando también sus clips asociados).
+- **RF-01.6:** El sistema debe detectar automáticamente medios restaurados en disco al recuperar el foco de la ventana y permitir recargarlos manualmente desde **Ver → Recargar medios**.
+
+## RF-02: Línea de Tiempo Multipista
+- **RF-02.1:** El sistema debe soportar múltiples pistas de tipo **Texto**, **Video** y **Audio**, permitiendo crear nuevas pistas, reordenarlas (subir/bajar capa) y eliminar pistas (conservando al menos una de cada tipo si corresponde).
+- **RF-02.2:** Al soltar un medio sobre una pista en un segundo específico, debe insertarlo en esa posición; si existe solapamiento con otro clip en esa pista, debe crear automáticamente una nueva pista compatible para evitar colisiones.
+- **RF-02.3:** El sistema debe permitir mover clips, recortar/dividir el elemento seleccionado en la posición del cabezal (*Dividir*), eliminar clips individuales o múltiples (*marquee* + `Shift`/`Ctrl` clic) y hacer zoom horizontal (`20` a `120 px/s`).
+- **RF-02.4:** La línea de tiempo debe mantener fijos la regla superior de tiempo y el scroll horizontal inferior, conservando el scroll vertical a la extrema izquierda.
+
+## RF-03: Previsualización y Transformación
+- **RF-03.1:** El sistema debe reproducir de forma sincronizada las pistas activas de video, imágenes, GIFs, audio y texto según el orden de capas.
+- **RF-03.2:** El usuario debe poder alternar la relación de aspecto entre **Horizontal (`16:9`)** y **Vertical (`9:16`)**, y el modo de ajuste entre **Rellenar (`cover`)** y **Ajustar (`contain`)**.
+- **RF-03.3:** El usuario debe poder reposicionar y escalar clips visuales directamente en el lienzo o desde el inspector.
+
+## RF-04: Subtítulos Locales con Whisper y Estilos
+- **RF-04.1:** El sistema debe generar subtítulos automáticos offline a partir de las pistas activas (no silenciadas) de la línea de tiempo usando `faster-whisper`, con selección de modelo (`tiny`, `base`, `small`, `medium`) e idioma (`auto`, `es`, `en`), permitiendo cancelar el proceso en curso.
+- **RF-04.2:** El sistema debe permitir añadir bloques de texto manuales y editar su contenido, fuente, tamaño, negrita, cursiva, mayúsculas, colores, contorno, sombra, fondo, posición (`top`, `center`, `bottom`), margen vertical y aplicar un estilo a todos los subtítulos.
+
+## RF-05: Atajos de Teclado Configurables
+- **RF-05.1:** El sistema debe ejecutar acciones globales mediante atajos configurables: `Espacio` (reproducir/pausar), `Shift + R` (dividir), `Supr` (eliminar), `Ctrl + Z` (deshacer), `Ctrl + Y` (rehacer), `Ctrl + S` (guardar) y `Ctrl + O` (abrir).
+- **RF-05.2:** Desde **Configuración → Atajos de teclado...**, el usuario debe poder reasignar cualquier combinación, evitar conflictos duplicados y restablecer los valores por defecto.
+- **RF-05.3:** Los atajos globales deben pausarse automáticamente cuando haya modales abiertos o el foco esté en campos de entrada editables.
+
+## RF-06: Historial Deshacer / Rehacer
+- **RF-06.1:** El sistema debe permitir deshacer y rehacer cambios en medios, pistas, clips y subtítulos hasta un límite configurado de **10 pasos** (`MAX_HISTORY_STEPS = 10`).
+- **RF-06.2:** Las ediciones continuas (arrastre de clips o deslizadores) deben agruparse en un único paso de historial.
+
+## RF-07: Guardado, Apertura y Autoguardado de Proyectos
+- **RF-07.1:** El sistema debe permitir guardar y abrir proyectos en formato **`.ccw`** desde **Archivo**, la barra superior o atajos (`Ctrl + S`, `Ctrl + Shift + S`, `Ctrl + O`), solicitando ruta en `Documentos` al guardar por primera vez.
+- **RF-07.2:** Al abrir un proyecto `.ccw`, debe validar la existencia de los archivos referenciados y alertar si faltan medios.
+- **RF-07.3:** El sistema debe realizar un autoguardado periódico tras ediciones (`autosave.ccw`) y ofrecer la recuperación de la sesión si ocurrió un cierre inesperado.
+
+## RF-08: Exportación de Video
+- **RF-08.1:** El sistema debe exportar el proyecto final a **MP4** en resolución **HD (`720p`)** o **Full HD (`1080p`)**, respetando formato, ajuste, capas, audio mezclado, imágenes/GIFs y subtítulos quemados (`.ass`), mostrando el progreso en tiempo real.

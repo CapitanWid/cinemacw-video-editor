@@ -44,3 +44,9 @@ Requerimientos funcionales inferidos del estado actual implementado en el códig
 
 ## RF-08: Exportación de Video
 - **RF-08.1:** El sistema debe exportar el proyecto final a **MP4** en resolución **HD (`720p`)** o **Full HD (`1080p`)**, respetando formato, ajuste, capas, audio mezclado, imágenes/GIFs y subtítulos quemados (`.ass`), mostrando el progreso en tiempo real.
+
+## RF-09: Verificación de Actualizaciones
+- **RF-09.1:** Al iniciar la aplicación (y manualmente desde **Ayuda → Buscar actualizaciones...**), el sistema debe consultar el último Release publicado en GitHub (`releases/latest`) y compararlo con la versión instalada (`app.getVersion()`).
+- **RF-09.2:** Si existe una versión más nueva, debe mostrar un modal con las notas de la versión y las opciones **Descargar ahora**, **Ver en GitHub** y **Ahorita no, joven**.
+- **RF-09.3:** Mientras haya una actualización disponible, debe mostrarse un botón rojo **Actualizar** en la barra superior (antes de **Abrir**) para reabrir el modal de actualización en cualquier momento.
+- **RF-09.4:** El menú **Ayuda → Actualizar** debe ofrecer acceso directo tanto a la descarga directa del `.exe` como a la página de Releases en GitHub.

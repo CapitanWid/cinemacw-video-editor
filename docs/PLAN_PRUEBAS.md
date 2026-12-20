@@ -27,6 +27,7 @@ Verificar que las funcionalidades implementadas en CinemaCW cumplan con los [Req
 | **CP-006** | Recuperación ante cierre inesperado | RF-07.3 | Edición en timeline y espera >5s. | Terminar el proceso abruptamente (`Ctrl+C` o Administrador de tareas) y volver a abrir la app. | Aparece el diálogo de recuperación (`autosave.ccw`) y al aceptar restaura pistas, clips y subtítulos. |
 | **CP-007** | Generación de subtítulos Whisper en `.exe` | RF-04.1, RNF-02 | Instalador `CinemaCW Setup.exe` en PC sin Python. | Agregar video/audio con voz y ejecutar **Generar Subtítulos**. | Se mezcla el audio y `transcribe_whisper.exe` genera bloques de subtítulos sin requerir Python ni `pip` externos. |
 | **CP-008** | Exportación final a MP4 | RF-08.1, RNF-03 | Timeline con video, imagen/GIF, audio y texto. | Exportar en `1080p` (`16:9` o `9:16`). | FFmpeg empaquetado genera el `.mp4` con capas, GIF animado, audio mezclado y subtítulos `.ass` quemados. |
+| **CP-009** | Verificación de actualizaciones | RF-09.1 – RF-09.4, RNF-01 | Versión instalada inferior al último Release en GitHub (y prueba sin internet). | Abrir la app con internet; pulsar **Ahorita no, joven**; probar **Ayuda → Actualizar**; repetir sin internet. | Con nueva versión muestra modal + botón rojo **Actualizar** tras posponer; sin internet no muestra error al iniciar. |
 
 ---
 

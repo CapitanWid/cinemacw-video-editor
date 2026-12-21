@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Film, FolderOpen, Save, Upload } from 'lucide-react';
+import { CanvasGuideModal } from './components/CanvasGuideModal';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -78,6 +79,30 @@ export const App: React.FC = () => {
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [canvasGuideEnabled, setCanvasGuideEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('cinemacw:canvasGuide:v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [canvasGuideColor, setCanvasGuideColor] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('cinemacw:canvasGuideColor:v1') || '#facc15';
+    } catch {
+      return '#facc15';
+    }
+  });
+  const [canvasGuideWidth, setCanvasGuideWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('cinemacw:canvasGuideWidth:v1'));
+      return Number.isFinite(saved) && saved >= 1 && saved <= 10 ? saved : 2;
+    } catch {
+      return 2;
+    }
+  });
+  const [showCanvasGuideModal, setShowCanvasGuideModal] = useState(false);
 
   const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
     setMediaItems(snapshot.mediaItems);
@@ -286,6 +311,34 @@ export const App: React.FC = () => {
     const offCheckUpdates = window.electronAPI.onCheckUpdates(() => {
       handleManualCheckUpdates();
     });
+    const offToggleGuide = window.electronAPI.onToggleCanvasGuide((enabled) => {
+      setCanvasGuideEnabled(enabled);
+      try {
+        window.localStorage.setItem('cinemacw:canvasGuide:v1', String(enabled));
+      } catch {
+        // Ignoramos errores de almacenamiento
+      }
+    });
+    const offSetGuideColor = window.electronAPI.onSetCanvasGuideColor((color) => {
+      setCanvasGuideColor(color);
+      try {
+        window.localStorage.setItem('cinemacw:canvasGuideColor:v1', color);
+      } catch {
+        // Ignoramos errores de almacenamiento
+      }
+    });
+    const offSetGuideWidth = window.electronAPI.onSetCanvasGuideWidth((w) => {
+      const clamped = Math.min(10, Math.max(1, Math.round(w)));
+      setCanvasGuideWidth(clamped);
+      try {
+        window.localStorage.setItem('cinemacw:canvasGuideWidth:v1', String(clamped));
+      } catch {
+        // Ignoramos errores de almacenamiento
+      }
+    });
+    const offOpenGuidePicker = window.electronAPI.onOpenCanvasGuidePicker(() => {
+      setShowCanvasGuideModal(true);
+    });
     return () => {
       offWhisper();
       offExport();
@@ -297,6 +350,10 @@ export const App: React.FC = () => {
       offSaveProjectAs();
       offRefreshMedia();
       offCheckUpdates();
+      offToggleGuide();
+      offSetGuideColor();
+      offSetGuideWidth();
+      offOpenGuidePicker();
     };
   }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia, handleManualCheckUpdates]);
 
@@ -427,6 +484,7 @@ export const App: React.FC = () => {
         muted: false,
         hasAudio: item.hasAudio,
         isImage: item.type === 'image',
+        previewPath: item.previewPath,
         scale: 100,
         posX: 0,
         posY: 0,
@@ -762,7 +820,8 @@ export const App: React.FC = () => {
   useKeyboardShortcuts({
     shortcuts,
     handlers: shortcutHandlers,
-    disabled: showWhisperModal || showExport || showShortcuts || showUpdateModal,
+    disabled:
+      showWhisperModal || showExport || showShortcuts || showUpdateModal || showCanvasGuideModal,
   });
 
   const handleChangeShortcut = useCallback(
@@ -898,6 +957,9 @@ export const App: React.FC = () => {
           selectedSubtitleId={selectedSubtitle?.id || null}
           selectedVideoId={selectedVideo?.id || null}
           mediaRefreshKey={mediaRefreshKey}
+          canvasGuideEnabled={canvasGuideEnabled}
+          canvasGuideColor={canvasGuideColor}
+          canvasGuideWidth={canvasGuideWidth}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
@@ -1031,6 +1093,40 @@ export const App: React.FC = () => {
             setShowUpdateModal(false);
           }}
           onClose={() => setShowUpdateModal(false)}
+        />
+      )}
+
+      {showCanvasGuideModal && (
+        <CanvasGuideModal
+          enabled={canvasGuideEnabled}
+          color={canvasGuideColor}
+          width={canvasGuideWidth}
+          onChangeEnabled={(enabled) => {
+            setCanvasGuideEnabled(enabled);
+            try {
+              window.localStorage.setItem('cinemacw:canvasGuide:v1', String(enabled));
+            } catch {
+              // Ignoramos errores de almacenamiento
+            }
+          }}
+          onChangeColor={(color) => {
+            setCanvasGuideColor(color);
+            try {
+              window.localStorage.setItem('cinemacw:canvasGuideColor:v1', color);
+            } catch {
+              // Ignoramos errores de almacenamiento
+            }
+          }}
+          onChangeWidth={(w) => {
+            const clamped = Math.min(10, Math.max(1, Math.round(w)));
+            setCanvasGuideWidth(clamped);
+            try {
+              window.localStorage.setItem('cinemacw:canvasGuideWidth:v1', String(clamped));
+            } catch {
+              // Ignoramos errores de almacenamiento
+            }
+          }}
+          onClose={() => setShowCanvasGuideModal(false)}
         />
       )}
     </div>

@@ -430,6 +430,11 @@ input[type='range'] {
   overflow: hidden;
 }
 
+.preview-section:fullscreen {
+  background: var(--bg-root);
+  padding: 16px;
+}
+
 .preview-stage {
   position: relative;
   background: #000;

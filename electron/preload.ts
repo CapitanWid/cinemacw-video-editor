@@ -41,6 +41,10 @@ export interface ElectronAPI {
   checkForUpdates: () => Promise<UpdateInfo | null>;
   openExternalUrl: (url: string) => Promise<void>;
   onCheckUpdates: (cb: () => void) => () => void;
+  onToggleCanvasGuide: (cb: (enabled: boolean) => void) => () => void;
+  onSetCanvasGuideColor: (cb: (color: string) => void) => () => void;
+  onSetCanvasGuideWidth: (cb: (width: number) => void) => () => void;
+  onOpenCanvasGuidePicker: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -114,6 +118,26 @@ const api: ElectronAPI = {
     const handler = () => cb();
     ipcRenderer.on('menu:checkUpdates', handler);
     return () => ipcRenderer.removeListener('menu:checkUpdates', handler);
+  },
+  onToggleCanvasGuide: (cb: (enabled: boolean) => void) => {
+    const handler = (_: unknown, enabled: boolean) => cb(enabled);
+    ipcRenderer.on('menu:toggleCanvasGuide', handler);
+    return () => ipcRenderer.removeListener('menu:toggleCanvasGuide', handler);
+  },
+  onSetCanvasGuideColor: (cb: (color: string) => void) => {
+    const handler = (_: unknown, color: string) => cb(color);
+    ipcRenderer.on('menu:setCanvasGuideColor', handler);
+    return () => ipcRenderer.removeListener('menu:setCanvasGuideColor', handler);
+  },
+  onSetCanvasGuideWidth: (cb: (width: number) => void) => {
+    const handler = (_: unknown, width: number) => cb(width);
+    ipcRenderer.on('menu:setCanvasGuideWidth', handler);
+    return () => ipcRenderer.removeListener('menu:setCanvasGuideWidth', handler);
+  },
+  onOpenCanvasGuidePicker: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:openCanvasGuidePicker', handler);
+    return () => ipcRenderer.removeListener('menu:openCanvasGuidePicker', handler);
   },
 };
 

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -97,9 +98,13 @@ function buildSpanishMenu() {
             mainWindow?.webContents.send('menu:refreshMedia');
           },
         },
-        { type: 'separator' },
-        { label: 'Recargar', role: 'reload' },
-        { label: 'Herramientas de desarrollo', role: 'toggleDevTools' },
+        ...(!app.isPackaged
+          ? [
+              { type: 'separator' as const },
+              { label: 'Recargar', role: 'reload' as const },
+              { label: 'Herramientas de desarrollo', role: 'toggleDevTools' as const },
+            ]
+          : []),
         { type: 'separator' },
         { label: 'Acercar', role: 'zoomIn' },
         { label: 'Alejar', role: 'zoomOut' },
@@ -116,6 +121,64 @@ function buildSpanishMenu() {
           click: () => {
             mainWindow?.webContents.send('menu:openShortcuts');
           },
+        },
+        { type: 'separator' },
+        {
+          label: 'Guía del lienzo',
+          submenu: [
+            {
+              label: 'Mostrar borde del lienzo',
+              type: 'checkbox',
+              checked: true,
+              click: (menuItem) => {
+                mainWindow?.webContents.send('menu:toggleCanvasGuide', menuItem.checked);
+              },
+            },
+            {
+              label: 'Grosor del borde',
+              submenu: Array.from({ length: 10 }, (_, idx) => {
+                const px = idx + 1;
+                return {
+                  label: `${px} px${px === 2 ? ' (por defecto)' : ''}`,
+                  type: 'radio' as const,
+                  checked: px === 2,
+                  click: () => mainWindow?.webContents.send('menu:setCanvasGuideWidth', px),
+                };
+              }),
+            },
+            { type: 'separator' },
+            {
+              label: 'Color: Amarillo (por defecto)',
+              type: 'radio',
+              checked: true,
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#facc15'),
+            },
+            {
+              label: 'Color: Cian',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#38bdf8'),
+            },
+            {
+              label: 'Color: Verde',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#4ade80'),
+            },
+            {
+              label: 'Color: Rojo',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#f87171'),
+            },
+            {
+              label: 'Color: Blanco',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#ffffff'),
+            },
+            { type: 'separator' },
+            {
+              label: 'Color personalizado...',
+              click: () => mainWindow?.webContents.send('menu:openCanvasGuidePicker'),
+            },
+          ],
         },
       ],
     },
@@ -309,6 +372,70 @@ const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.f
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.opus', '.wma', '.aiff']);
 const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
 
+async function createPreviewProxy(filePath: string): Promise<string | undefined> {
+  try {
+    const stat = fs.statSync(filePath);
+    const hash = crypto
+      .createHash('sha1')
+      .update(`${filePath}::${stat.size}::${stat.mtimeMs}`)
+      .digest('hex')
+      .slice(0, 16);
+    const cacheDir = path.join(app.getPath('userData'), 'preview-cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const proxyPath = path.join(cacheDir, `v4_${hash}.webm`);
+    if (fs.existsSync(proxyPath)) {
+      return proxyPath;
+    }
+
+    return await new Promise((resolve) => {
+      const proc = spawn(
+        getFfmpegPath(),
+        [
+          '-y',
+          '-i',
+          filePath,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a?',
+          '-vf',
+          "scale='if(gt(iw,ih),min(720,iw),-2)':'if(gt(iw,ih),-2,min(720,ih))'",
+          '-r',
+          '30',
+          '-c:v',
+          'libvpx',
+          '-deadline',
+          'realtime',
+          '-cpu-used',
+          '8',
+          '-crf',
+          '28',
+          '-b:v',
+          '1500k',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'libvorbis',
+          '-q:a',
+          '3',
+          proxyPath,
+        ],
+        { windowsHide: true }
+      );
+      proc.on('error', () => resolve(undefined));
+      proc.on('close', (code) => {
+        if (code === 0 && fs.existsSync(proxyPath)) {
+          resolve(proxyPath);
+        } else {
+          resolve(undefined);
+        }
+      });
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 async function probeMediaFile(filePath: string): Promise<MediaItem> {
   const ext = path.extname(filePath).toLowerCase();
   const isImage = IMAGE_EXTS.has(ext);
@@ -322,7 +449,13 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     filePath,
   ]);
   const info = JSON.parse(stdout);
-  const streams: Array<{ codec_type: string; width?: number; height?: number }> = info.streams || [];
+  const streams: Array<{
+    codec_type: string;
+    codec_name?: string;
+    pix_fmt?: string;
+    width?: number;
+    height?: number;
+  }> = info.streams || [];
   const videoStream = streams.find((s) => s.codec_type === 'video');
   const audioStream = streams.find((s) => s.codec_type === 'audio');
   const rawDuration = Number(info.format?.duration || 0);
@@ -344,6 +477,17 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     }
   }
 
+  let previewPath: string | undefined;
+  if (!isImage && videoStream) {
+    const codec = (videoStream.codec_name || '').toLowerCase();
+    const pixFmt = (videoStream.pix_fmt || '').toLowerCase();
+    const needsProxy =
+      ext === '.mov' || codec === 'hevc' || codec === 'h265' || codec === 'prores' || pixFmt.includes('10');
+    if (needsProxy) {
+      previewPath = await createPreviewProxy(filePath);
+    }
+  }
+
   return {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name: path.basename(filePath),
@@ -354,6 +498,7 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     height: videoStream?.height,
     hasAudio: isImage ? false : Boolean(audioStream),
     thumbnail,
+    previewPath,
   };
 }
 

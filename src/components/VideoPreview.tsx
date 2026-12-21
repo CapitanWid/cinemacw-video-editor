@@ -24,6 +24,9 @@ interface VideoPreviewProps {
   selectedSubtitleId: string | null;
   selectedVideoId: string | null;
   mediaRefreshKey?: number;
+  canvasGuideEnabled?: boolean;
+  canvasGuideColor?: string;
+  canvasGuideWidth?: number;
   onTogglePlay: () => void;
   onSeek: (t: number) => void;
   onChangeAspectRatio: (ar: AspectRatio) => void;
@@ -90,11 +93,16 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
       return;
     }
 
-    const expectedSrc = toFileUrl(clip.path, refreshKey);
-    if (vid.dataset.clipId !== clip.id || vid.dataset.refreshKey !== String(refreshKey)) {
+    const expectedSrc = toFileUrl(clip.previewPath || clip.path, refreshKey);
+    if (
+      vid.dataset.clipId !== clip.id ||
+      vid.dataset.refreshKey !== String(refreshKey) ||
+      vid.dataset.clipSrc !== expectedSrc
+    ) {
       vid.src = expectedSrc;
       vid.dataset.clipId = clip.id;
       vid.dataset.refreshKey = String(refreshKey);
+      vid.dataset.clipSrc = expectedSrc;
       vid.load();
     }
 
@@ -167,6 +175,15 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
           onMouseDownMove(e, clip);
         }
       }}
+      onError={(e) => {
+        const el = e.currentTarget;
+        console.error(
+          'Error reproduciendo video en preview:',
+          el.error?.code,
+          el.error?.message,
+          el.src
+        );
+      }}
       preload="auto"
       playsInline
     />
@@ -186,6 +203,9 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   selectedSubtitleId,
   selectedVideoId,
   mediaRefreshKey = 0,
+  canvasGuideEnabled = true,
+  canvasGuideColor = '#facc15',
+  canvasGuideWidth = 2,
   onTogglePlay,
   onSeek,
   onChangeAspectRatio,
@@ -193,10 +213,30 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   onSelectSubtitle,
   onUpdateVideoClip,
 }) => {
+  const previewSectionRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const audioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
   const [stageHeight, setStageHeight] = useState(420);
   const [showTransformMenu, setShowTransformMenu] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(document.fullscreenElement === previewSectionRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    const el = previewSectionRef.current;
+    if (!el) return;
+    if (document.fullscreenElement === el) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      el.requestFullscreen().catch(() => {});
+    }
+  };
 
   useEffect(() => {
     const el = stageRef.current;
@@ -304,7 +344,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const previewScale = stageHeight / refHeight;
 
   return (
-    <section className="preview-section">
+    <section ref={previewSectionRef} className="preview-section">
       <div className="preview-toolbar">
         <div className="pill-group">
           <button
@@ -425,6 +465,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         <div
           ref={stageRef}
           className={`preview-stage ${aspectRatio === '9:16' ? 'ratio-9-16' : 'ratio-16-9'}`}
+          style={
+            canvasGuideEnabled
+              ? { border: `${canvasGuideWidth}px solid ${canvasGuideColor}` }
+              : undefined
+          }
         >
           {!hasAnyActiveVideo && (
             <div className="preview-empty">
@@ -520,7 +565,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         </div>
       </div>
 
-      <div className="preview-controls">
+      <div className="preview-controls" style={{ position: 'relative' }}>
         <button className="btn btn-sm" onClick={() => onSeek(0)} title="Ir al inicio">
           <RotateCcw size={14} />
         </button>
@@ -531,6 +576,14 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         <div className="timecode">
           {formatTimecode(currentTime)} / {formatTimecode(totalDuration)}
         </div>
+        <button
+          className="btn btn-sm"
+          style={{ position: 'absolute', right: 0 }}
+          onClick={toggleFullscreen}
+          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+        >
+          {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </button>
       </div>
     </section>
   );

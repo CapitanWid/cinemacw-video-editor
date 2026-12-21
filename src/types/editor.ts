@@ -19,6 +19,7 @@ export interface MediaItem {
   height?: number;
   hasAudio: boolean;
   thumbnail?: string; // data:image/jpeg;base64,...
+  previewPath?: string; // proxy H.264 para previsualización (.mov / HEVC)
 }
 
 export interface VideoClip {
@@ -35,6 +36,7 @@ export interface VideoClip {
   muted: boolean;
   hasAudio: boolean;
   isImage?: boolean;
+  previewPath?: string;
   scale?: number; // % (100 = normal)
   posX?: number; // % offset (-100..100)
   posY?: number; // % offset (-100..100)

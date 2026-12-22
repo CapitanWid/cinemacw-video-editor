@@ -1,16 +1,19 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
-import { exportProject, renderTimelineAudioWav } from './ffmpegExporter';
+import { getFfmpegPath, getFfprobePath, getWhisperCommand } from './binPaths';
+import { cancelActiveExport, exportProject, renderTimelineAudioWav } from './ffmpegExporter';
 import type {
   CinemaProjectFile,
   ExportRequest,
   LoadedProjectResult,
   MediaItem,
   TimelineWhisperOptions,
+  UpdateInfo,
   WhisperOptions,
 } from '../src/types/editor';
 
@@ -95,9 +98,13 @@ function buildSpanishMenu() {
             mainWindow?.webContents.send('menu:refreshMedia');
           },
         },
-        { type: 'separator' },
-        { label: 'Recargar', role: 'reload' },
-        { label: 'Herramientas de desarrollo', role: 'toggleDevTools' },
+        ...(!app.isPackaged
+          ? [
+              { type: 'separator' as const },
+              { label: 'Recargar', role: 'reload' as const },
+              { label: 'Herramientas de desarrollo', role: 'toggleDevTools' as const },
+            ]
+          : []),
         { type: 'separator' },
         { label: 'Acercar', role: 'zoomIn' },
         { label: 'Alejar', role: 'zoomOut' },
@@ -115,6 +122,64 @@ function buildSpanishMenu() {
             mainWindow?.webContents.send('menu:openShortcuts');
           },
         },
+        { type: 'separator' },
+        {
+          label: 'Guía del lienzo',
+          submenu: [
+            {
+              label: 'Mostrar borde del lienzo',
+              type: 'checkbox',
+              checked: true,
+              click: (menuItem) => {
+                mainWindow?.webContents.send('menu:toggleCanvasGuide', menuItem.checked);
+              },
+            },
+            {
+              label: 'Grosor del borde',
+              submenu: Array.from({ length: 10 }, (_, idx) => {
+                const px = idx + 1;
+                return {
+                  label: `${px} px${px === 2 ? ' (por defecto)' : ''}`,
+                  type: 'radio' as const,
+                  checked: px === 2,
+                  click: () => mainWindow?.webContents.send('menu:setCanvasGuideWidth', px),
+                };
+              }),
+            },
+            { type: 'separator' },
+            {
+              label: 'Color: Amarillo (por defecto)',
+              type: 'radio',
+              checked: true,
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#facc15'),
+            },
+            {
+              label: 'Color: Cian',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#38bdf8'),
+            },
+            {
+              label: 'Color: Verde',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#4ade80'),
+            },
+            {
+              label: 'Color: Rojo',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#f87171'),
+            },
+            {
+              label: 'Color: Blanco',
+              type: 'radio',
+              click: () => mainWindow?.webContents.send('menu:setCanvasGuideColor', '#ffffff'),
+            },
+            { type: 'separator' },
+            {
+              label: 'Color personalizado...',
+              click: () => mainWindow?.webContents.send('menu:openCanvasGuidePicker'),
+            },
+          ],
+        },
       ],
     },
     {
@@ -128,13 +193,38 @@ function buildSpanishMenu() {
       label: 'Ayuda',
       submenu: [
         {
+          label: 'Buscar actualizaciones...',
+          click: () => {
+            mainWindow?.webContents.send('menu:checkUpdates');
+          },
+        },
+        {
+          label: 'Actualizar',
+          submenu: [
+            {
+              label: 'Descarga directa (.exe)',
+              click: async () => {
+                const info = await checkForUpdates();
+                await shell.openExternal(info?.downloadUrl || GITHUB_RELEASES_PAGE);
+              },
+            },
+            {
+              label: 'Abrir Releases en GitHub',
+              click: async () => {
+                await shell.openExternal(GITHUB_RELEASES_PAGE);
+              },
+            },
+          ],
+        },
+        { type: 'separator' },
+        {
           label: 'Acerca de CinemaCW',
           click: () => {
             if (!mainWindow) return;
             dialog.showMessageBox(mainWindow, {
               type: 'info',
               title: 'Acerca de CinemaCW',
-              message: 'CinemaCW — Editor de Video Local',
+              message: `CinemaCW v${app.getVersion()} — Editor de Video Local`,
               detail: 'Edición multipista en formato horizontal y vertical, exportación HD con FFmpeg y subtítulos locales con Whisper.',
             });
           },
@@ -210,7 +300,7 @@ function extractImageThumbnail(filePath: string): Promise<string | undefined> {
   }
   return new Promise((resolve) => {
     const proc = spawn(
-      'ffmpeg',
+      getFfmpegPath(),
       [
         '-i',
         filePath,
@@ -243,7 +333,7 @@ function extractImageThumbnail(filePath: string): Promise<string | undefined> {
 function extractVideoThumbnail(filePath: string, seekSec: number): Promise<string | undefined> {
   return new Promise((resolve) => {
     const proc = spawn(
-      'ffmpeg',
+      getFfmpegPath(),
       [
         '-ss',
         String(seekSec),
@@ -282,10 +372,74 @@ const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.f
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.opus', '.wma', '.aiff']);
 const SUPPORTED_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
 
+async function createPreviewProxy(filePath: string): Promise<string | undefined> {
+  try {
+    const stat = fs.statSync(filePath);
+    const hash = crypto
+      .createHash('sha1')
+      .update(`${filePath}::${stat.size}::${stat.mtimeMs}`)
+      .digest('hex')
+      .slice(0, 16);
+    const cacheDir = path.join(app.getPath('userData'), 'preview-cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const proxyPath = path.join(cacheDir, `v4_${hash}.webm`);
+    if (fs.existsSync(proxyPath)) {
+      return proxyPath;
+    }
+
+    return await new Promise((resolve) => {
+      const proc = spawn(
+        getFfmpegPath(),
+        [
+          '-y',
+          '-i',
+          filePath,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a?',
+          '-vf',
+          "scale='if(gt(iw,ih),min(720,iw),-2)':'if(gt(iw,ih),-2,min(720,ih))'",
+          '-r',
+          '30',
+          '-c:v',
+          'libvpx',
+          '-deadline',
+          'realtime',
+          '-cpu-used',
+          '8',
+          '-crf',
+          '28',
+          '-b:v',
+          '1500k',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'libvorbis',
+          '-q:a',
+          '3',
+          proxyPath,
+        ],
+        { windowsHide: true }
+      );
+      proc.on('error', () => resolve(undefined));
+      proc.on('close', (code) => {
+        if (code === 0 && fs.existsSync(proxyPath)) {
+          resolve(proxyPath);
+        } else {
+          resolve(undefined);
+        }
+      });
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 async function probeMediaFile(filePath: string): Promise<MediaItem> {
   const ext = path.extname(filePath).toLowerCase();
   const isImage = IMAGE_EXTS.has(ext);
-  const { stdout } = await execFileAsync('ffprobe', [
+  const { stdout } = await execFileAsync(getFfprobePath(), [
     '-v',
     'quiet',
     '-print_format',
@@ -295,7 +449,13 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     filePath,
   ]);
   const info = JSON.parse(stdout);
-  const streams: Array<{ codec_type: string; width?: number; height?: number }> = info.streams || [];
+  const streams: Array<{
+    codec_type: string;
+    codec_name?: string;
+    pix_fmt?: string;
+    width?: number;
+    height?: number;
+  }> = info.streams || [];
   const videoStream = streams.find((s) => s.codec_type === 'video');
   const audioStream = streams.find((s) => s.codec_type === 'audio');
   const rawDuration = Number(info.format?.duration || 0);
@@ -317,6 +477,17 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     }
   }
 
+  let previewPath: string | undefined;
+  if (!isImage && videoStream) {
+    const codec = (videoStream.codec_name || '').toLowerCase();
+    const pixFmt = (videoStream.pix_fmt || '').toLowerCase();
+    const needsProxy =
+      ext === '.mov' || codec === 'hevc' || codec === 'h265' || codec === 'prores' || pixFmt.includes('10');
+    if (needsProxy) {
+      previewPath = await createPreviewProxy(filePath);
+    }
+  }
+
   return {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name: path.basename(filePath),
@@ -327,6 +498,7 @@ async function probeMediaFile(filePath: string): Promise<MediaItem> {
     height: videoStream?.height,
     hasAudio: isImage ? false : Boolean(audioStream),
     thumbnail,
+    previewPath,
   };
 }
 
@@ -400,9 +572,7 @@ function executeWhisperScript(
   model: WhisperOptions['model'],
   language: WhisperOptions['language']
 ): Promise<{ language: string; segments: Array<{ start: number; end: number; text: string }>; cancelled?: boolean }> {
-  const scriptPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'scripts', 'transcribe_whisper.py')
-    : path.join(__dirname, '..', '..', 'scripts', 'transcribe_whisper.py');
+  const { command, args } = getWhisperCommand(filePath, model, language);
 
   return new Promise((resolve, reject) => {
     if (whisperCancelled) {
@@ -410,11 +580,7 @@ function executeWhisperScript(
       return;
     }
 
-    const proc = spawn(
-      'python',
-      [scriptPath, '--input', filePath, '--model', model, '--language', language],
-      { windowsHide: true }
-    );
+    const proc = spawn(command, args, { windowsHide: true });
     activeWhisperProc = proc;
 
     let stdout = '';
@@ -595,10 +761,84 @@ ipcMain.handle('project:autosaveClear', async () => {
   }
 });
 
+const GITHUB_RELEASES_API =
+  'https://api.github.com/repos/CapitanWid/cinemacw-video-editor/releases/latest';
+const GITHUB_RELEASES_PAGE = 'https://github.com/CapitanWid/cinemacw-video-editor/releases';
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+async function checkForUpdates(): Promise<UpdateInfo | null> {
+  try {
+    const res = await fetch(GITHUB_RELEASES_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'CinemaCW-Updater',
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      html_url?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+    const rawTag = (data.tag_name || '').trim();
+    if (!rawTag) return null;
+
+    const currentVersion = app.getVersion();
+    const latestVersion = rawTag.replace(/^v/i, '');
+    const exeAsset = data.assets?.find(
+      (a) => a.browser_download_url && a.name?.toLowerCase().endsWith('.exe')
+    );
+    const htmlUrl = data.html_url || GITHUB_RELEASES_PAGE;
+    const downloadUrl = exeAsset?.browser_download_url || htmlUrl;
+
+    return {
+      currentVersion,
+      latestVersion,
+      releaseName: data.name || `CinemaCW v${latestVersion}`,
+      releaseNotes: (data.body || '').trim(),
+      htmlUrl,
+      downloadUrl,
+      hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle('app:checkUpdates', async () => {
+  return checkForUpdates();
+});
+
+ipcMain.handle('app:openExternal', async (_evt, url: string) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    await shell.openExternal(url);
+  }
+});
+
 ipcMain.handle('export:run', async (_evt, req: ExportRequest) => {
   return exportProject(req, (pct) => {
     if (mainWindow) {
       mainWindow.webContents.send('export:progress', pct);
     }
   });
+});
+
+ipcMain.handle('export:cancel', async () => {
+  cancelActiveExport();
 });

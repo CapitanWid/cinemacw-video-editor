@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Film, Image as ImageIcon, Music, Plus, Trash2 } from 'lucide-react';
+import { Download, Film, Image as ImageIcon, Music, Plus, Trash2, Wand2 } from 'lucide-react';
 import type { MediaItem, Track } from '../types/editor';
 
 interface MediaLibraryProps {
@@ -9,6 +9,7 @@ interface MediaLibraryProps {
   onImportPaths: (paths: string[]) => void;
   onAddToTrack: (item: MediaItem, trackId: string, startTime?: number) => void;
   onRemoveMedia: (item: MediaItem) => void;
+  onSwitchToEffects?: () => void;
 }
 
 function formatDuration(sec: number): string {
@@ -24,6 +25,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
   onImportPaths,
   onAddToTrack,
   onRemoveMedia,
+  onSwitchToEffects,
 }) => {
   const [dragOverFile, setDragOverFile] = useState(false);
 
@@ -61,7 +63,18 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       onDrop={handleDropFiles}
     >
       <div className="panel-header">
-        <h2>Medios</h2>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>Medios</h2>
+          {onSwitchToEffects && (
+            <button
+              className="btn btn-xs"
+              onClick={onSwitchToEffects}
+              title="Ir a Efectos y Transiciones"
+            >
+              <Wand2 size={12} /> Efectos
+            </button>
+          )}
+        </div>
         <button className="btn btn-primary btn-sm" onClick={onImport}>
           <Download size={14} /> Importar
         </button>

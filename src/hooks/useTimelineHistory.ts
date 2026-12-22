@@ -26,7 +26,10 @@ function cloneSnapshot(s: TimelineSnapshot): TimelineSnapshot {
   return {
     mediaItems: s.mediaItems.map((m) => ({ ...m })),
     tracks: s.tracks.map((t) => ({ ...t })),
-    videoClips: s.videoClips.map((c) => ({ ...c })),
+    videoClips: s.videoClips.map((c) => ({
+      ...c,
+      effects: c.effects ? { ...c.effects } : undefined,
+    })),
     audioClips: s.audioClips.map((c) => ({ ...c })),
     subtitles: s.subtitles.map((sub) => ({ ...sub, style: { ...sub.style } })),
   };

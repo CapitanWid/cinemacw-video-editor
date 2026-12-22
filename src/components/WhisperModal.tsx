@@ -66,6 +66,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({
   };
 
   const progressPct = busy ? estimateProgress(status) : doneCount !== null ? 100 : 0;
+  const isDone = doneCount !== null && !busy;
 
   return (
     <div className="modal-backdrop">
@@ -91,7 +92,11 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({
               <select
                 value={model}
                 disabled={busy}
-                onChange={(e) => onChangeModel(e.target.value as WhisperOptions['model'])}
+                onChange={(e) => {
+                  setDoneCount(null);
+                  setErrorMsg(null);
+                  onChangeModel(e.target.value as WhisperOptions['model']);
+                }}
               >
                 <option value="tiny">Ligero (rápido)</option>
                 <option value="base">Básico</option>
@@ -104,7 +109,11 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({
               <select
                 value={language}
                 disabled={busy}
-                onChange={(e) => onChangeLanguage(e.target.value as WhisperOptions['language'])}
+                onChange={(e) => {
+                  setDoneCount(null);
+                  setErrorMsg(null);
+                  onChangeLanguage(e.target.value as WhisperOptions['language']);
+                }}
               >
                 <option value="es">Español</option>
                 <option value="en">Inglés</option>
@@ -135,12 +144,17 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({
         </div>
 
         <div className="modal-footer">
-          <button className="btn" onClick={handleRequestCancel}>
-            {busy ? 'Cancelar' : 'Cerrar'}
+          <button
+            className={`btn ${isDone ? 'btn-primary' : ''}`}
+            onClick={handleRequestCancel}
+          >
+            {busy ? 'Cancelar' : isDone ? 'Listo' : 'Cerrar'}
           </button>
-          <button className="btn btn-primary" disabled={busy} onClick={handleStart}>
-            <Sparkles size={14} /> {busy ? 'Generando...' : 'Generar Subtítulos'}
-          </button>
+          {!isDone && (
+            <button className="btn btn-primary" disabled={busy} onClick={handleStart}>
+              <Sparkles size={14} /> {busy ? 'Generando...' : 'Generar Subtítulos'}
+            </button>
+          )}
         </div>
 
         {confirmCancel && (

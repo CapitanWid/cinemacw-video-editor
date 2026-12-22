@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Film, FolderOpen, Save, Upload } from 'lucide-react';
+import { CanvasGuideModal } from './components/CanvasGuideModal';
+import { EffectsPanel } from './components/EffectsPanel';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { StyleInspector } from './components/StyleInspector';
 import { SelectedItemRef, SelectedTarget, Timeline } from './components/Timeline';
+import { UpdateModal } from './components/UpdateModal';
 import { VideoPreview } from './components/VideoPreview';
 import { WhisperModal } from './components/WhisperModal';
+import { calcDurationForSpeed } from './config/effectsCatalog';
 import {
   getDefaultShortcuts,
   loadShortcuts,
@@ -28,7 +32,9 @@ import type {
   TextStyle,
   Track,
   TrackType,
+  UpdateInfo,
   VideoClip,
+  VideoEffects,
   WhisperOptions,
 } from './types/editor';
 import { DEFAULT_TEXT_STYLE } from './utils/stylePresets';
@@ -74,6 +80,33 @@ export const App: React.FC = () => {
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [missingMediaPaths, setMissingMediaPaths] = useState<string[]>([]);
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [canvasGuideEnabled, setCanvasGuideEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('cinemacw:canvasGuide:v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [canvasGuideColor, setCanvasGuideColor] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('cinemacw:canvasGuideColor:v1') || '#facc15';
+    } catch {
+      return '#facc15';
+    }
+  });
+  const [canvasGuideWidth, setCanvasGuideWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('cinemacw:canvasGuideWidth:v1'));
+      return Number.isFinite(saved) && saved >= 1 && saved <= 10 ? saved : 2;
+    } catch {
+      return 2;
+    }
+  });
+  const [showCanvasGuideModal, setShowCanvasGuideModal] = useState(false);
+  const [leftTab, setLeftTab] = useState<'media' | 'effects'>('media');
 
   const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
     setMediaItems(snapshot.mediaItems);
@@ -168,6 +201,35 @@ export const App: React.FC = () => {
     }
   }, [applyLoadedProject]);
 
+  const handleManualCheckUpdates = useCallback(async () => {
+    const info = await window.electronAPI.checkForUpdates();
+    if (!info) {
+      alert('No se pudo verificar actualizaciones. Revisa tu conexión a internet.');
+      return;
+    }
+    setUpdateInfo(info);
+    if (info.hasUpdate) {
+      setShowUpdateModal(true);
+    } else {
+      alert(`Ya tienes la última versión instalada (v${info.currentVersion}).`);
+    }
+  }, []);
+
+  // Comprobar actualizaciones automáticamente al abrir la app
+  useEffect(() => {
+    let active = true;
+    window.electronAPI.checkForUpdates().then((info) => {
+      if (!active || !info) return;
+      setUpdateInfo(info);
+      if (info.hasUpdate) {
+        setShowUpdateModal(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Comprobar autoguardado de recuperación al iniciar
   useEffect(() => {
     let active = true;
@@ -250,6 +312,37 @@ export const App: React.FC = () => {
     const offRefreshMedia = window.electronAPI.onRefreshMedia(() => {
       handleRefreshMedia(false);
     });
+    const offCheckUpdates = window.electronAPI.onCheckUpdates(() => {
+      handleManualCheckUpdates();
+    });
+    const offToggleGuide = window.electronAPI.onToggleCanvasGuide((enabled) => {
+      setCanvasGuideEnabled(enabled);
+      try {
+        window.localStorage.setItem('cinemacw:canvasGuide:v1', String(enabled));
+      } catch {
+        // Ignoramos errores de almacenamiento
+      }
+    });
+    const offSetGuideColor = window.electronAPI.onSetCanvasGuideColor((color) => {
+      setCanvasGuideColor(color);
+      try {
+        window.localStorage.setItem('cinemacw:canvasGuideColor:v1', color);
+      } catch {
+        // Ignoramos errores de almacenamiento
+      }
+    });
+    const offSetGuideWidth = window.electronAPI.onSetCanvasGuideWidth((w) => {
+      const clamped = Math.min(10, Math.max(1, Math.round(w)));
+      setCanvasGuideWidth(clamped);
+      try {
+        window.localStorage.setItem('cinemacw:canvasGuideWidth:v1', String(clamped));
+      } catch {
+        // Ignoramos errores de almacenamiento
+      }
+    });
+    const offOpenGuidePicker = window.electronAPI.onOpenCanvasGuidePicker(() => {
+      setShowCanvasGuideModal(true);
+    });
     return () => {
       offWhisper();
       offExport();
@@ -260,8 +353,13 @@ export const App: React.FC = () => {
       offSaveProject();
       offSaveProjectAs();
       offRefreshMedia();
+      offCheckUpdates();
+      offToggleGuide();
+      offSetGuideColor();
+      offSetGuideWidth();
+      offOpenGuidePicker();
     };
-  }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia]);
+  }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia, handleManualCheckUpdates]);
 
   // Bucle de reproducción
   const lastFrameRef = useRef<number | null>(null);
@@ -390,6 +488,7 @@ export const App: React.FC = () => {
         muted: false,
         hasAudio: item.hasAudio,
         isImage: item.type === 'image',
+        previewPath: item.previewPath,
         scale: 100,
         posX: 0,
         posY: 0,
@@ -725,7 +824,8 @@ export const App: React.FC = () => {
   useKeyboardShortcuts({
     shortcuts,
     handlers: shortcutHandlers,
-    disabled: showWhisperModal || showExport || showShortcuts,
+    disabled:
+      showWhisperModal || showExport || showShortcuts || showUpdateModal || showCanvasGuideModal,
   });
 
   const handleChangeShortcut = useCallback(
@@ -782,6 +882,32 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleCancelExport = async () => {
+    await window.electronAPI.cancelExport();
+    setExporting(false);
+    setExportProgress(0);
+  };
+
+  const handleApplyEffect = useCallback(
+    (clipId: string, patch: Partial<VideoEffects>, replace = false) => {
+      recordHistory();
+      setVideoClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          if (replace) {
+            const duration =
+              c.effects?.speed !== undefined ? calcDurationForSpeed(c, 1) : c.duration;
+            return { ...c, duration, effects: undefined };
+          }
+          const duration =
+            patch.speed !== undefined ? calcDurationForSpeed(c, patch.speed) : c.duration;
+          return { ...c, duration, effects: { ...(c.effects || {}), ...patch } };
+        })
+      );
+    },
+    [recordHistory]
+  );
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -794,6 +920,21 @@ export const App: React.FC = () => {
           {saveNotice && <span className="badge">{saveNotice}</span>}
         </div>
         <div className="topbar-actions">
+          {updateInfo?.hasUpdate && (
+            <button
+              className="btn btn-sm"
+              style={{
+                background: '#dc2626',
+                borderColor: '#ef4444',
+                color: '#ffffff',
+                fontWeight: 600,
+              }}
+              onClick={() => setShowUpdateModal(true)}
+              title={`Nueva versión disponible: v${updateInfo.latestVersion}`}
+            >
+              Actualizar
+            </button>
+          )}
           <button className="btn btn-sm" onClick={handleOpenProject} title="Abrir proyecto (.ccw)">
             <FolderOpen size={14} /> Abrir
           </button>
@@ -818,14 +959,29 @@ export const App: React.FC = () => {
       </header>
 
       <main className="workspace-main">
-        <MediaLibrary
-          mediaItems={mediaItems}
-          tracks={tracks}
-          onImport={handleImport}
-          onImportPaths={handleImportPaths}
-          onAddToTrack={handleAddToTrack}
-          onRemoveMedia={handleRemoveMedia}
-        />
+        {leftTab === 'media' ? (
+          <MediaLibrary
+            mediaItems={mediaItems}
+            tracks={tracks}
+            onImport={handleImport}
+            onImportPaths={handleImportPaths}
+            onAddToTrack={handleAddToTrack}
+            onRemoveMedia={handleRemoveMedia}
+            onSwitchToEffects={() => setLeftTab('effects')}
+          />
+        ) : (
+          <aside className="panel media-panel">
+            <div className="panel-header">
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button className="btn btn-xs" onClick={() => setLeftTab('media')}>
+                  Medios
+                </button>
+                <h2 style={{ margin: 0 }}>Efectos</h2>
+              </div>
+            </div>
+            <EffectsPanel selectedVideo={selectedVideo} onApplyEffect={handleApplyEffect} />
+          </aside>
+        )}
 
         <VideoPreview
           aspectRatio={aspectRatio}
@@ -840,6 +996,9 @@ export const App: React.FC = () => {
           selectedSubtitleId={selectedSubtitle?.id || null}
           selectedVideoId={selectedVideo?.id || null}
           mediaRefreshKey={mediaRefreshKey}
+          canvasGuideEnabled={canvasGuideEnabled}
+          canvasGuideColor={canvasGuideColor}
+          canvasGuideWidth={canvasGuideWidth}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
@@ -946,6 +1105,7 @@ export const App: React.FC = () => {
           fitMode={fitMode}
           onClose={() => setShowExport(false)}
           onStartExport={handleStartExport}
+          onCancelExport={handleCancelExport}
           progress={exportProgress}
           exporting={exporting}
         />
@@ -957,6 +1117,55 @@ export const App: React.FC = () => {
           onChangeShortcut={handleChangeShortcut}
           onResetDefaults={handleResetShortcuts}
           onClose={() => setShowShortcuts(false)}
+        />
+      )}
+
+      {showUpdateModal && updateInfo && (
+        <UpdateModal
+          info={updateInfo}
+          onDownloadDirect={() => {
+            window.electronAPI.openExternalUrl(updateInfo.downloadUrl);
+            setShowUpdateModal(false);
+          }}
+          onOpenReleases={() => {
+            window.electronAPI.openExternalUrl(updateInfo.htmlUrl);
+            setShowUpdateModal(false);
+          }}
+          onClose={() => setShowUpdateModal(false)}
+        />
+      )}
+
+      {showCanvasGuideModal && (
+        <CanvasGuideModal
+          enabled={canvasGuideEnabled}
+          color={canvasGuideColor}
+          width={canvasGuideWidth}
+          onChangeEnabled={(enabled) => {
+            setCanvasGuideEnabled(enabled);
+            try {
+              window.localStorage.setItem('cinemacw:canvasGuide:v1', String(enabled));
+            } catch {
+              // Ignoramos errores de almacenamiento
+            }
+          }}
+          onChangeColor={(color) => {
+            setCanvasGuideColor(color);
+            try {
+              window.localStorage.setItem('cinemacw:canvasGuideColor:v1', color);
+            } catch {
+              // Ignoramos errores de almacenamiento
+            }
+          }}
+          onChangeWidth={(w) => {
+            const clamped = Math.min(10, Math.max(1, Math.round(w)));
+            setCanvasGuideWidth(clamped);
+            try {
+              window.localStorage.setItem('cinemacw:canvasGuideWidth:v1', String(clamped));
+            } catch {
+              // Ignoramos errores de almacenamiento
+            }
+          }}
+          onClose={() => setShowCanvasGuideModal(false)}
         />
       )}
     </div>

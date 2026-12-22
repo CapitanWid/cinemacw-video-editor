@@ -5,6 +5,7 @@ import type {
   LoadedProjectResult,
   MediaItem,
   TimelineWhisperOptions,
+  UpdateInfo,
   WhisperOptions,
   WhisperSegment,
 } from '../src/types/editor';
@@ -21,7 +22,8 @@ export interface ElectronAPI {
   ) => Promise<{ language: string; segments: WhisperSegment[]; cancelled?: boolean }>;
   cancelWhisper: () => Promise<void>;
   onWhisperStatus: (cb: (msg: string) => void) => () => void;
-  exportVideo: (req: ExportRequest) => Promise<string>;
+  exportVideo: (req: ExportRequest) => Promise<string | null>;
+  cancelExport: () => Promise<void>;
   onExportProgress: (cb: (pct: number) => void) => () => void;
   onOpenShortcuts: (cb: () => void) => () => void;
   onUndo: (cb: () => void) => () => void;
@@ -36,6 +38,13 @@ export interface ElectronAPI {
   onSaveProject: (cb: () => void) => () => void;
   onSaveProjectAs: (cb: () => void) => () => void;
   onRefreshMedia: (cb: () => void) => () => void;
+  checkForUpdates: () => Promise<UpdateInfo | null>;
+  openExternalUrl: (url: string) => Promise<void>;
+  onCheckUpdates: (cb: () => void) => () => void;
+  onToggleCanvasGuide: (cb: (enabled: boolean) => void) => () => void;
+  onSetCanvasGuideColor: (cb: (color: string) => void) => () => void;
+  onSetCanvasGuideWidth: (cb: (width: number) => void) => () => void;
+  onOpenCanvasGuidePicker: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -54,6 +63,7 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener('whisper:status', handler);
   },
   exportVideo: (req: ExportRequest) => ipcRenderer.invoke('export:run', req),
+  cancelExport: () => ipcRenderer.invoke('export:cancel'),
   onExportProgress: (cb: (pct: number) => void) => {
     const handler = (_: unknown, pct: number) => cb(pct);
     ipcRenderer.on('export:progress', handler);
@@ -101,6 +111,33 @@ const api: ElectronAPI = {
     const handler = () => cb();
     ipcRenderer.on('menu:refreshMedia', handler);
     return () => ipcRenderer.removeListener('menu:refreshMedia', handler);
+  },
+  checkForUpdates: () => ipcRenderer.invoke('app:checkUpdates'),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('app:openExternal', url),
+  onCheckUpdates: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:checkUpdates', handler);
+    return () => ipcRenderer.removeListener('menu:checkUpdates', handler);
+  },
+  onToggleCanvasGuide: (cb: (enabled: boolean) => void) => {
+    const handler = (_: unknown, enabled: boolean) => cb(enabled);
+    ipcRenderer.on('menu:toggleCanvasGuide', handler);
+    return () => ipcRenderer.removeListener('menu:toggleCanvasGuide', handler);
+  },
+  onSetCanvasGuideColor: (cb: (color: string) => void) => {
+    const handler = (_: unknown, color: string) => cb(color);
+    ipcRenderer.on('menu:setCanvasGuideColor', handler);
+    return () => ipcRenderer.removeListener('menu:setCanvasGuideColor', handler);
+  },
+  onSetCanvasGuideWidth: (cb: (width: number) => void) => {
+    const handler = (_: unknown, width: number) => cb(width);
+    ipcRenderer.on('menu:setCanvasGuideWidth', handler);
+    return () => ipcRenderer.removeListener('menu:setCanvasGuideWidth', handler);
+  },
+  onOpenCanvasGuidePicker: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('menu:openCanvasGuidePicker', handler);
+    return () => ipcRenderer.removeListener('menu:openCanvasGuidePicker', handler);
   },
 };
 

@@ -62,13 +62,132 @@ interface TrackVideoLayerProps {
   currentTime: number;
   isPlaying: boolean;
   fitMode: FitMode;
+  aspectRatio: AspectRatio;
   refreshKey: number;
   onMouseDownMove?: (e: React.MouseEvent, clip: VideoClip) => void;
+  onDragMagnifier?: (e: React.MouseEvent, clip: VideoClip) => void;
 }
 
 function isImageClip(clip: VideoClip | null): boolean {
   if (!clip) return false;
   return Boolean(clip.isImage) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(clip.path);
+}
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16) || 0;
+  const g = parseInt(clean.slice(2, 4), 16) || 0;
+  const b = parseInt(clean.slice(4, 6), 16) || 0;
+  return [r, g, b];
+}
+
+function getGridDims(gridCount: number): { cols: number; rows: number } {
+  if (gridCount === 4) return { cols: 2, rows: 2 };
+  if (gridCount === 8) return { cols: 4, rows: 2 };
+  if (gridCount === 9) return { cols: 3, rows: 3 };
+  if (gridCount === 16) return { cols: 4, rows: 4 };
+  return { cols: 1, rows: 1 };
+}
+
+function computeClipVisualStyle(
+  clip: VideoClip,
+  isActive: boolean,
+  currentTime: number
+): React.CSSProperties {
+  const eff = clip.effects || {};
+  const scale = clip.scale ?? 100;
+  const posX = clip.posX ?? 0;
+  const posY = clip.posY ?? 0;
+  const duration = Math.max(0.1, clip.duration);
+  const elapsed = Math.max(0, Math.min(duration, currentTime - clip.startTime));
+
+  // Zoom animado
+  let zoomMult = 1;
+  const zoomMode = eff.zoomMode ?? 'none';
+  const zoomAmp = (eff.zoomIntensity ?? 30) / 100;
+  if (zoomMode === 'in') {
+    zoomMult = 1 + zoomAmp * (elapsed / duration);
+  } else if (zoomMode === 'out') {
+    zoomMult = 1 + zoomAmp * (1 - elapsed / duration);
+  }
+
+  // Fades
+  let opacity = isActive ? 1 : 0;
+  const fadeIn = eff.fadeInSec ?? 0;
+  const fadeOut = eff.fadeOutSec ?? 0;
+  if (isActive && fadeIn > 0 && elapsed < fadeIn) {
+    opacity *= Math.max(0, Math.min(1, elapsed / fadeIn));
+  }
+  if (isActive && fadeOut > 0 && duration - elapsed < fadeOut) {
+    opacity *= Math.max(0, Math.min(1, (duration - elapsed) / fadeOut));
+  }
+
+  // Transición de entrada
+  let extraTx = 0;
+  let extraTy = 0;
+  let extraRot = 0;
+  let extraScale = 1;
+  let clipPath: string | undefined;
+  const tr = eff.transitionIn ?? 'none';
+  const trDur = Math.max(0.1, eff.transitionDuration ?? 0.8);
+  if (isActive && tr !== 'none' && elapsed < trDur) {
+    const p = Math.max(0, Math.min(1, elapsed / trDur));
+    if (tr === 'fade') opacity *= p;
+    else if (tr === 'slideleft') extraTx = (1 - p) * 100;
+    else if (tr === 'slideright') extraTx = -(1 - p) * 100;
+    else if (tr === 'slideup') extraTy = (1 - p) * 100;
+    else if (tr === 'slidedown') extraTy = -(1 - p) * 100;
+    else if (tr === 'wipeleft') clipPath = `inset(0 ${(1 - p) * 100}% 0 0)`;
+    else if (tr === 'circleopen') clipPath = `circle(${p * 75}% at 50% 50%)`;
+    else if (tr === 'spiral') {
+      extraRot = (1 - p) * 360;
+      extraScale = 0.2 + 0.8 * p;
+      opacity *= p;
+    }
+  }
+
+  // Temblor / Camera Shake
+  if (isActive && (eff.shakeIntensity ?? 0) > 0) {
+    const amp = ((eff.shakeIntensity ?? 0) / 100) * 3.5;
+    const spd = (eff.shakeSpeed ?? 5) * 4.5;
+    extraTx += Math.sin(elapsed * spd * 1.3) * amp + Math.cos(elapsed * spd * 2.1) * amp * 0.5;
+    extraTy += Math.cos(elapsed * spd * 1.7) * amp + Math.sin(elapsed * spd * 2.7) * amp * 0.5;
+    extraRot += Math.sin(elapsed * spd * 1.1) * (amp * 0.6);
+  }
+
+  const rot = (eff.rotation ?? 0) + extraRot;
+  const sx = ((scale / 100) * zoomMult * extraScale) * (eff.flipH ? -1 : 1);
+  const sy = ((scale / 100) * zoomMult * extraScale) * (eff.flipV ? -1 : 1);
+
+  const filters: string[] = [];
+  if (eff.grayscale) filters.push('grayscale(1)');
+  if ((eff.sepia ?? 0) > 0) filters.push(`sepia(${(eff.sepia ?? 0) / 100})`);
+  if ((eff.brightness ?? 0) !== 0) filters.push(`brightness(${1 + (eff.brightness ?? 0) / 100})`);
+  if ((eff.contrast ?? 0) !== 0) filters.push(`contrast(${1 + (eff.contrast ?? 0) / 100})`);
+  if ((eff.saturation ?? 0) !== 0) filters.push(`saturate(${Math.max(0, 1 + (eff.saturation ?? 0) / 100)})`);
+  if ((eff.blur ?? 0) > 0) filters.push(`blur(${eff.blur}px)`);
+  if (isActive && (eff.glitchIntensity ?? 0) > 0) filters.push(`url(#glitch-${clip.id})`);
+
+  const borderWidth = eff.frameBorderWidth ?? 0;
+  const hasFrame = eff.frameRadius !== undefined || eff.frameBorderWidth !== undefined;
+
+  return {
+    opacity,
+    pointerEvents: isActive ? 'auto' : 'none',
+    cursor: isActive ? 'move' : 'default',
+    transform: `translate(${posX + extraTx}%, ${posY + extraTy}%) rotate(${rot}deg) scale(${sx}, ${sy})`,
+    transformOrigin: 'center center',
+    filter: filters.length > 0 ? filters.join(' ') : undefined,
+    clipPath,
+    ...(hasFrame
+      ? {
+          borderRadius: `${eff.frameRadius ?? 0}%`,
+          overflow: 'hidden',
+          boxSizing: 'border-box' as const,
+          border: borderWidth > 0 ? `${borderWidth}px solid ${eff.frameBorderColor ?? '#ffffff'}` : undefined,
+        }
+      : {}),
+  };
 }
 
 const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
@@ -77,11 +196,22 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
   currentTime,
   isPlaying,
   fitMode,
+  aspectRatio,
   refreshKey,
   onMouseDownMove,
+  onDragMagnifier,
 }) => {
   const vidRef = useRef<HTMLVideoElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const fxCanvasRef = useRef<HTMLCanvasElement>(null);
+  const magCanvasRef = useRef<HTMLCanvasElement>(null);
+  const particleCanvasRef = useRef<HTMLCanvasElement>(null);
   const clipIsImage = isImageClip(clip);
+
+  const eff = clip?.effects || {};
+  const needsFxCanvas = Boolean(eff.chromaEnabled) || (eff.gridCount ?? 1) > 1;
+  const hasMagnifier = Boolean(eff.magnifierEnabled);
+  const hasParticles = (eff.rainIntensity ?? 0) > 0 || (eff.starsIntensity ?? 0) > 0;
 
   useEffect(() => {
     if (clipIsImage) return;
@@ -106,87 +236,567 @@ const TrackVideoLayer: React.FC<TrackVideoLayerProps> = ({
       vid.load();
     }
 
-    vid.volume = isActive && !clip.muted ? Math.min(1, clip.volume) : 0;
-    vid.muted = !isActive || clip.muted;
+    const speed = Math.max(0.1, Math.min(400, eff.speed ?? 1));
+    vid.volume = isActive && !clip.muted && speed <= 16 ? Math.min(1, clip.volume) : 0;
+    vid.muted = !isActive || clip.muted || speed > 16;
 
     const targetTime = isActive
-      ? clip.sourceStart + (currentTime - clip.startTime)
+      ? Math.min(
+          Math.max(0, clip.maxDuration - 0.05),
+          clip.sourceStart + (currentTime - clip.startTime) * speed
+        )
       : clip.sourceStart;
 
-    if (vid.readyState >= 1) {
-      if (Math.abs(vid.currentTime - targetTime) > (isPlaying && isActive ? 0.25 : 0.06)) {
-        vid.currentTime = Math.max(0, targetTime);
+    if (speed <= 16) {
+      if (Math.abs(vid.playbackRate - speed) > 0.01) {
+        vid.playbackRate = speed;
+      }
+      if (vid.readyState >= 1) {
+        if (Math.abs(vid.currentTime - targetTime) > (isPlaying && isActive ? 0.25 * Math.max(1, speed) : 0.06)) {
+          vid.currentTime = Math.max(0, targetTime);
+        }
+      } else {
+        vid.onloadedmetadata = () => {
+          vid.currentTime = Math.max(0, targetTime);
+        };
+      }
+      if (isPlaying && isActive) {
+        if (vid.paused) vid.play().catch(() => {});
+      } else {
+        if (!vid.paused) vid.pause();
       }
     } else {
-      vid.onloadedmetadata = () => {
-        vid.currentTime = Math.max(0, targetTime);
-      };
-    }
-
-    if (isPlaying && isActive) {
-      if (vid.paused) vid.play().catch(() => {});
-    } else {
+      // Por encima de 16x Chromium no soporta playbackRate nativo: avanzar por seek
       if (!vid.paused) vid.pause();
+      if (vid.readyState >= 1) {
+        if (!vid.seeking && Math.abs(vid.currentTime - targetTime) > 0.04) {
+          vid.currentTime = Math.max(0, targetTime);
+        }
+      } else {
+        vid.onloadedmetadata = () => {
+          vid.currentTime = Math.max(0, targetTime);
+        };
+      }
     }
   }, [clip, clipIsImage, isActive, currentTime, isPlaying, refreshKey]);
 
+  // Renderiza Mosaico (4/8/9/16) y/o Croma sobre canvas cuando están activos
+  useEffect(() => {
+    if (!clip || !isActive || !needsFxCanvas) return;
+    let raf = 0;
+
+    const draw = () => {
+      const canvas = fxCanvasRef.current;
+      const source: HTMLVideoElement | HTMLImageElement | null = clipIsImage
+        ? imgRef.current
+        : vidRef.current;
+      if (!canvas || !source) return;
+
+      const srcW = clipIsImage
+        ? (source as HTMLImageElement).naturalWidth
+        : (source as HTMLVideoElement).videoWidth;
+      const srcH = clipIsImage
+        ? (source as HTMLImageElement).naturalHeight
+        : (source as HTMLVideoElement).videoHeight;
+      if (srcW <= 0 || srcH <= 0) {
+        if (isPlaying) raf = requestAnimationFrame(draw);
+        return;
+      }
+
+      const gridCount = eff.gridCount ?? 1;
+      let cw: number;
+      let ch: number;
+      if (gridCount > 1) {
+        cw = aspectRatio === '16:9' ? 640 : 360;
+        ch = aspectRatio === '16:9' ? 360 : 640;
+      } else {
+        const maxDim = 480;
+        const ratio = Math.min(1, maxDim / Math.max(srcW, srcH));
+        cw = Math.max(2, Math.round(srcW * ratio));
+        ch = Math.max(2, Math.round(srcH * ratio));
+      }
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+
+      const ctx = canvas.getContext('2d', { willReadFrequently: Boolean(eff.chromaEnabled) });
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, cw, ch);
+      const { cols, rows } = getGridDims(gridCount);
+      const cellW = cw / cols;
+      const cellH = ch / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const dx = c * cellW;
+          const dy = r * cellH;
+          if (gridCount === 1) {
+            ctx.drawImage(source, dx, dy, cellW, cellH);
+          } else if (fitMode === 'cover') {
+            const srcAspect = srcW / srcH;
+            const cellAspect = cellW / cellH;
+            let sx = 0;
+            let sy = 0;
+            let sw = srcW;
+            let sh = srcH;
+            if (srcAspect > cellAspect) {
+              sw = srcH * cellAspect;
+              sx = (srcW - sw) / 2;
+            } else {
+              sh = srcW / cellAspect;
+              sy = (srcH - sh) / 2;
+            }
+            ctx.drawImage(source, sx, sy, sw, sh, dx, dy, cellW, cellH);
+          } else {
+            const fitRatio = Math.min(cellW / srcW, cellH / srcH);
+            const dw = srcW * fitRatio;
+            const dh = srcH * fitRatio;
+            ctx.drawImage(source, dx + (cellW - dw) / 2, dy + (cellH - dh) / 2, dw, dh);
+          }
+        }
+      }
+
+      if (eff.chromaEnabled) {
+        const [kr, kg, kb] = hexToRgbTuple(eff.chromaColor || '#00ff00');
+        const sim = (eff.chromaSimilarity ?? 0.18) * 442; // max RGB distance ~441.6
+        const blend = (eff.chromaBlend ?? 0.08) * 442;
+        const imgData = ctx.getImageData(0, 0, cw, ch);
+        const data = imgData.data;
+        for (let i = 0; i < data.length; i += 4) {
+          const dr = data[i] - kr;
+          const dg = data[i + 1] - kg;
+          const db = data[i + 2] - kb;
+          const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+          if (dist < sim) {
+            data[i + 3] = 0;
+          } else if (blend > 0 && dist < sim + blend) {
+            data[i + 3] = Math.round(data[i + 3] * ((dist - sim) / blend));
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      if (isPlaying) {
+        raf = requestAnimationFrame(draw);
+      }
+    };
+
+    draw();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [
+    clip,
+    clipIsImage,
+    isActive,
+    isPlaying,
+    currentTime,
+    fitMode,
+    aspectRatio,
+    needsFxCanvas,
+    eff.gridCount,
+    eff.chromaEnabled,
+    eff.chromaColor,
+    eff.chromaSimilarity,
+    eff.chromaBlend,
+  ]);
+
+  // Renderiza Lupa / Mira circular con zoom sobre el punto elegido
+  useEffect(() => {
+    if (!clip || !isActive || !hasMagnifier) return;
+    let raf = 0;
+
+    const drawMag = () => {
+      const canvas = magCanvasRef.current;
+      const source: HTMLVideoElement | HTMLImageElement | null = clipIsImage
+        ? imgRef.current
+        : vidRef.current;
+      if (!canvas || !source) return;
+
+      const srcW = clipIsImage
+        ? (source as HTMLImageElement).naturalWidth
+        : (source as HTMLVideoElement).videoWidth;
+      const srcH = clipIsImage
+        ? (source as HTMLImageElement).naturalHeight
+        : (source as HTMLVideoElement).videoHeight;
+      if (srcW <= 0 || srcH <= 0) {
+        if (isPlaying) raf = requestAnimationFrame(drawMag);
+        return;
+      }
+
+      const d = 240;
+      if (canvas.width !== d || canvas.height !== d) {
+        canvas.width = d;
+        canvas.height = d;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, d, d);
+
+      const stageW = aspectRatio === '16:9' ? 1920 : 1080;
+      const stageH = aspectRatio === '16:9' ? 1080 : 1920;
+      const minStage = Math.min(stageW, stageH);
+      const lensSizePct = eff.magnifierSize ?? 30;
+      const zoom = Math.max(1.2, Math.min(4.0, eff.magnifierZoom ?? 2.0));
+      const mx = (eff.magnifierX ?? 50) / 100;
+      const my = (eff.magnifierY ?? 50) / 100;
+      const lensStagePx = (lensSizePct / 100) * minStage;
+      const viewSize = lensStagePx / zoom;
+      const cx = mx * stageW;
+      const cy = my * stageH;
+
+      // Tamaño base del video/imagen en el lienzo según fitMode
+      const stageAspect = stageW / stageH;
+      const srcAspect = srcW / srcH;
+      let drawW = stageW;
+      let drawH = stageH;
+      if (fitMode === 'cover') {
+        if (srcAspect > stageAspect) {
+          drawH = stageH;
+          drawW = stageH * srcAspect;
+        } else {
+          drawW = stageW;
+          drawH = stageW / srcAspect;
+        }
+      } else {
+        if (srcAspect > stageAspect) {
+          drawW = stageW;
+          drawH = stageW / srcAspect;
+        } else {
+          drawH = stageH;
+          drawW = stageH * srcAspect;
+        }
+      }
+
+      const clipScale = (clip.scale ?? 100) / 100;
+      const posX = clip.posX ?? 0;
+      const posY = clip.posY ?? 0;
+      const duration = Math.max(0.1, clip.duration);
+      const elapsed = Math.max(0, Math.min(duration, currentTime - clip.startTime));
+      let zoomMult = 1;
+      if (eff.zoomMode === 'in') {
+        zoomMult = 1 + ((eff.zoomIntensity ?? 30) / 100) * (elapsed / duration);
+      } else if (eff.zoomMode === 'out') {
+        zoomMult = 1 + ((eff.zoomIntensity ?? 30) / 100) * (1 - elapsed / duration);
+      }
+      const rotRad = ((eff.rotation ?? 0) * Math.PI) / 180;
+      const sx = clipScale * zoomMult * (eff.flipH ? -1 : 1);
+      const sy = clipScale * zoomMult * (eff.flipV ? -1 : 1);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(d / 2, d / 2, d / 2 - 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, d, d);
+
+      ctx.save();
+      ctx.translate(d / 2, d / 2);
+      ctx.scale(d / viewSize, d / viewSize);
+      ctx.translate(-cx, -cy);
+      ctx.translate(stageW / 2 + (posX / 100) * stageW, stageH / 2 + (posY / 100) * stageH);
+      ctx.rotate(rotRad);
+      ctx.scale(sx, sy);
+      ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+
+      const color = eff.magnifierColor || '#ef4444';
+      if (eff.magnifierCrosshair ?? true) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        // Líneas de mira con pequeño hueco central
+        ctx.moveTo(0, d / 2);
+        ctx.lineTo(d / 2 - 12, d / 2);
+        ctx.moveTo(d / 2 + 12, d / 2);
+        ctx.lineTo(d, d / 2);
+        ctx.moveTo(d / 2, 0);
+        ctx.lineTo(d / 2, d / 2 - 12);
+        ctx.moveTo(d / 2, d / 2 + 12);
+        ctx.lineTo(d / 2, d);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(d / 2, d / 2, 18, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(d / 2, d / 2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(d / 2, d / 2, d / 2 - 2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (isPlaying) raf = requestAnimationFrame(drawMag);
+    };
+
+    drawMag();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [
+    clip,
+    clipIsImage,
+    isActive,
+    isPlaying,
+    currentTime,
+    fitMode,
+    aspectRatio,
+    hasMagnifier,
+    eff.magnifierX,
+    eff.magnifierY,
+    eff.magnifierSize,
+    eff.magnifierZoom,
+    eff.magnifierCrosshair,
+    eff.magnifierColor,
+  ]);
+
+  // Renderiza partículas (lluvia / estrellas) deterministas respecto a currentTime
+  useEffect(() => {
+    if (!clip || !isActive || !hasParticles) return;
+    const canvas = particleCanvasRef.current;
+    if (!canvas) return;
+    const cw = aspectRatio === '16:9' ? 640 : 360;
+    const ch = aspectRatio === '16:9' ? 360 : 640;
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, cw, ch);
+
+    const hash = (i: number, seed: number) => {
+      const s = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453123;
+      return s - Math.floor(s);
+    };
+
+    const t = Math.max(0, currentTime - clip.startTime);
+    const rain = eff.rainIntensity ?? 0;
+    if (rain > 0) {
+      const drops = Math.round((rain / 100) * 160);
+      const slope = 0.18; // inclinación de caída hacia la izquierda
+      ctx.lineCap = 'round';
+      for (let i = 0; i < drops; i++) {
+        const speed = 380 + hash(i, 3) * 260;
+        const len = 14 + hash(i, 4) * 18;
+        const spanX = cw + 80;
+        const spanY = ch + 60;
+        const rawX = hash(i, 1) * spanX - t * speed * slope;
+        const rawY = hash(i, 2) * spanY + t * speed;
+        const x = (((rawX % spanX) + spanX) % spanX) - 40;
+        const y = (((rawY % spanY) + spanY) % spanY) - 30;
+        const alpha = 0.28 + hash(i, 5) * 0.45;
+        ctx.strokeStyle = `rgba(195, 232, 255, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 1 + hash(i, 6) * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - len * slope, y + len);
+        ctx.stroke();
+      }
+    }
+
+    const stars = eff.starsIntensity ?? 0;
+    if (stars > 0) {
+      const count = Math.round((stars / 100) * 85);
+      for (let i = 0; i < count; i++) {
+        const x = 12 + hash(i, 11) * (cw - 24);
+        const y = 12 + hash(i, 12) * (ch - 24);
+        const baseR = 3.5 + hash(i, 13) * 6.5;
+        const freq = 1.6 + hash(i, 14) * 2.8;
+        const phase = hash(i, 15) * Math.PI * 2;
+        const twinkle = Math.pow(0.5 + 0.5 * Math.sin(t * freq + phase), 2);
+        if (twinkle < 0.04) continue;
+        const r = baseR * (0.5 + 0.5 * twinkle);
+
+        // Halo suave
+        ctx.fillStyle = `rgba(255, 248, 195, ${(0.28 * twinkle).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Destello de 4 puntas
+        const inner = r * 0.18;
+        ctx.fillStyle = `rgba(255, 250, 210, ${(0.92 * twinkle).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(x, y - r);
+        ctx.quadraticCurveTo(x + inner, y - inner, x + r, y);
+        ctx.quadraticCurveTo(x + inner, y + inner, x, y + r);
+        ctx.quadraticCurveTo(x - inner, y + inner, x - r, y);
+        ctx.quadraticCurveTo(x - inner, y - inner, x, y - r);
+        ctx.closePath();
+        ctx.fill();
+
+        // Núcleo brillante
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.95 * twinkle).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(0.8, r * 0.16), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }, [clip, isActive, hasParticles, currentTime, eff.rainIntensity, eff.starsIntensity, aspectRatio]);
+
   if (!clip) return null;
 
-  const scale = clip.scale ?? 100;
-  const posX = clip.posX ?? 0;
-  const posY = clip.posY ?? 0;
+  const visualStyle = computeClipVisualStyle(clip, isActive, currentTime);
+  const sourceHiddenStyle: React.CSSProperties = needsFxCanvas
+    ? { opacity: 0, pointerEvents: 'none' }
+    : visualStyle;
 
-  if (clipIsImage) {
-    return (
-      <img
-        src={toFileUrl(clip.path, refreshKey)}
-        alt={clip.name}
-        draggable={false}
-        className={`preview-video-layer ${fitMode === 'cover' ? 'fit-cover' : 'fit-contain'}`}
-        style={{
-          opacity: isActive ? 1 : 0,
-          pointerEvents: isActive ? 'auto' : 'none',
-          cursor: isActive ? 'move' : 'default',
-          transform: `translate(${posX}%, ${posY}%) scale(${scale / 100})`,
-          transformOrigin: 'center center',
-        }}
-        onMouseDown={(e) => {
-          if (isActive && onMouseDownMove) {
-            onMouseDownMove(e, clip);
-          }
-        }}
-      />
-    );
-  }
+  const hasVignette = (eff.vignetteIntensity ?? 0) > 0;
+  const glitchAmp = eff.glitchIntensity ?? 0;
+  const glitchShift =
+    glitchAmp > 0
+      ? Math.max(
+          2,
+          Math.round(
+            ((glitchAmp / 100) * 16) *
+              (0.75 + 0.5 * Math.abs(Math.sin(Math.max(0, currentTime - clip.startTime) * 24)))
+          )
+        )
+      : 0;
 
   return (
-    <video
-      ref={vidRef}
-      className={`preview-video-layer ${fitMode === 'cover' ? 'fit-cover' : 'fit-contain'}`}
-      style={{
-        opacity: isActive ? 1 : 0,
-        pointerEvents: isActive ? 'auto' : 'none',
-        cursor: isActive ? 'move' : 'default',
-        transform: `translate(${posX}%, ${posY}%) scale(${scale / 100})`,
-        transformOrigin: 'center center',
-      }}
-      onMouseDown={(e) => {
-        if (isActive && onMouseDownMove) {
-          onMouseDownMove(e, clip);
-        }
-      }}
-      onError={(e) => {
-        const el = e.currentTarget;
-        console.error(
-          'Error reproduciendo video en preview:',
-          el.error?.code,
-          el.error?.message,
-          el.src
-        );
-      }}
-      preload="auto"
-      playsInline
-    />
+    <>
+      {glitchAmp > 0 && isActive && (
+        <svg style={{ position: 'absolute', width: 0, height: 0, pointerEvents: 'none' }} aria-hidden="true">
+          <defs>
+            <filter id={`glitch-${clip.id}`} x="-10%" y="0%" width="120%" height="100%">
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                result="r"
+              />
+              <feOffset in="r" dx={glitchShift} dy={0} result="rShift" />
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                result="g"
+              />
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
+                result="b"
+              />
+              <feOffset in="b" dx={-glitchShift} dy={0} result="bShift" />
+              <feBlend in="rShift" in2="g" mode="screen" result="rg" />
+              <feBlend in="rg" in2="bShift" mode="screen" />
+            </filter>
+          </defs>
+        </svg>
+      )}
+      {clipIsImage ? (
+        <img
+          ref={imgRef}
+          src={toFileUrl(clip.path, refreshKey)}
+          alt={clip.name}
+          draggable={false}
+          className={`preview-video-layer ${fitMode === 'cover' ? 'fit-cover' : 'fit-contain'}`}
+          style={sourceHiddenStyle}
+          onMouseDown={(e) => {
+            if (!needsFxCanvas && isActive && onMouseDownMove) {
+              onMouseDownMove(e, clip);
+            }
+          }}
+        />
+      ) : (
+        <video
+          ref={vidRef}
+          className={`preview-video-layer ${fitMode === 'cover' ? 'fit-cover' : 'fit-contain'}`}
+          style={sourceHiddenStyle}
+          onMouseDown={(e) => {
+            if (!needsFxCanvas && isActive && onMouseDownMove) {
+              onMouseDownMove(e, clip);
+            }
+          }}
+          onError={(e) => {
+            const el = e.currentTarget;
+            console.error(
+              'Error reproduciendo video en preview:',
+              el.error?.code,
+              el.error?.message,
+              el.src
+            );
+          }}
+          preload="auto"
+          playsInline
+        />
+      )}
+
+      {needsFxCanvas && (
+        <canvas
+          ref={fxCanvasRef}
+          className={`preview-video-layer ${
+            (eff.gridCount ?? 1) > 1 || fitMode === 'contain' ? 'fit-contain' : 'fit-cover'
+          }`}
+          style={visualStyle}
+          onMouseDown={(e) => {
+            if (isActive && onMouseDownMove) {
+              onMouseDownMove(e, clip);
+            }
+          }}
+        />
+      )}
+
+      {hasParticles && isActive && (
+        <canvas
+          ref={particleCanvasRef}
+          className="preview-video-layer"
+          style={{ ...visualStyle, pointerEvents: 'none' }}
+        />
+      )}
+
+      {hasVignette && isActive && (
+        <div
+          className="preview-video-layer"
+          style={{
+            transform: visualStyle.transform,
+            transformOrigin: 'center center',
+            opacity: visualStyle.opacity,
+            clipPath: visualStyle.clipPath,
+            borderRadius: visualStyle.borderRadius,
+            pointerEvents: 'none',
+            background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,${(
+              ((eff.vignetteIntensity ?? 0) / 100) *
+              0.88
+            ).toFixed(2)}) 100%)`,
+          }}
+        />
+      )}
+
+      {hasMagnifier && isActive && clip && (
+        <canvas
+          ref={magCanvasRef}
+          onMouseDown={(e) => onDragMagnifier?.(e, clip)}
+          title="Arrastra para mover la lupa / mira"
+          style={{
+            position: 'absolute',
+            left: `${eff.magnifierX ?? 50}%`,
+            top: `${eff.magnifierY ?? 50}%`,
+            ...(aspectRatio === '16:9'
+              ? { height: `${eff.magnifierSize ?? 30}%`, width: 'auto', aspectRatio: '1 / 1' }
+              : { width: `${eff.magnifierSize ?? 30}%`, height: 'auto', aspectRatio: '1 / 1' }),
+            transform: 'translate(-50%, -50%)',
+            borderRadius: '50%',
+            cursor: 'move',
+            zIndex: 9,
+            pointerEvents: 'auto',
+            boxShadow: '0 6px 20px rgba(0, 0, 0, 0.55)',
+          }}
+        />
+      )}
+    </>
   );
 };
 
@@ -328,6 +938,68 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       onUpdateVideoClip(clip.id, {
         posX: Math.round(Math.max(-200, Math.min(200, origPosX + dxPct))),
         posY: Math.round(Math.max(-100, Math.min(100, origPosY + dyPct))),
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleDragAreaBlurInPreview = (e: React.MouseEvent, clip: VideoClip) => {
+    if (!stageRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = stageRef.current.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = clip.effects?.areaBlurX ?? 50;
+    const origY = clip.effects?.areaBlurY ?? 50;
+
+    const onMove = (ev: MouseEvent) => {
+      const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+      const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+      onUpdateVideoClip(clip.id, {
+        effects: {
+          ...(clip.effects || {}),
+          areaBlurX: Math.max(0, Math.min(100, Math.round(origX + dxPct))),
+          areaBlurY: Math.max(0, Math.min(100, Math.round(origY + dyPct))),
+        },
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleDragMagnifierInPreview = (e: React.MouseEvent, clip: VideoClip) => {
+    if (!stageRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = stageRef.current.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = clip.effects?.magnifierX ?? 50;
+    const origY = clip.effects?.magnifierY ?? 50;
+
+    const onMove = (ev: MouseEvent) => {
+      const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+      const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+      onUpdateVideoClip(clip.id, {
+        effects: {
+          ...(clip.effects || {}),
+          magnifierX: Math.max(0, Math.min(100, Math.round(origX + dxPct))),
+          magnifierY: Math.max(0, Math.min(100, Math.round(origY + dyPct))),
+        },
       });
     };
 
@@ -487,10 +1159,69 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
               currentTime={currentTime}
               isPlaying={isPlaying}
               fitMode={fitMode}
+              aspectRatio={aspectRatio}
               refreshKey={mediaRefreshKey}
               onMouseDownMove={handleDragVideoInPreview}
+              onDragMagnifier={handleDragMagnifierInPreview}
             />
           ))}
+
+          {videoLayers.map((layer) => {
+            if (!layer.isActive || !layer.clip?.effects?.areaBlurEnabled) return null;
+            const clip = layer.clip;
+            const eff = clip.effects!;
+            const shape = eff.areaBlurShape ?? 'rect';
+            const isSymmetric =
+              shape === 'square' ||
+              shape === 'circle' ||
+              shape === 'triangle' ||
+              shape === 'diamond';
+            const bx = eff.areaBlurX ?? 50;
+            const by = eff.areaBlurY ?? 50;
+            const bw = eff.areaBlurW ?? 30;
+            const bh = eff.areaBlurH ?? 25;
+            const strength = eff.areaBlurStrength ?? 14;
+            const isSel = selectedVideoId === clip.id;
+
+            const sizeStyle: React.CSSProperties = isSymmetric
+              ? aspectRatio === '16:9'
+                ? { height: `${bw}%`, width: 'auto', aspectRatio: '1 / 1' }
+                : { width: `${bw}%`, height: 'auto', aspectRatio: '1 / 1' }
+              : { width: `${bw}%`, height: `${bh}%` };
+
+            const clipPath =
+              shape === 'triangle'
+                ? 'polygon(50% 0%, 0% 100%, 100% 100%)'
+                : shape === 'diamond'
+                  ? 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)'
+                  : undefined;
+
+            return (
+              <div
+                key={`areablur_${clip.id}`}
+                onMouseDown={(e) => handleDragAreaBlurInPreview(e, clip)}
+                title="Arrastra para mover el área de desenfoque"
+                style={{
+                  position: 'absolute',
+                  left: `${bx}%`,
+                  top: `${by}%`,
+                  ...sizeStyle,
+                  transform: 'translate(-50%, -50%)',
+                  borderRadius: shape === 'circle' || shape === 'oval' ? '50%' : '4px',
+                  clipPath,
+                  backdropFilter: `blur(${strength}px)`,
+                  WebkitBackdropFilter: `blur(${strength}px)`,
+                  border:
+                    isSel && !clipPath ? '2px dashed rgba(250, 204, 21, 0.9)' : 'none',
+                  outline:
+                    isSel && clipPath ? '1px dashed rgba(250, 204, 21, 0.75)' : undefined,
+                  cursor: 'move',
+                  zIndex: 8,
+                  pointerEvents: 'auto',
+                }}
+              />
+            );
+          })}
 
           {audioClips.map((ac) => (
             <audio

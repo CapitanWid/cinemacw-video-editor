@@ -22,6 +22,67 @@ export interface MediaItem {
   previewPath?: string; // proxy H.264 para previsualización (.mov / HEVC)
 }
 
+export type ZoomEffectMode = 'none' | 'in' | 'out';
+export type AreaBlurShape = 'rect' | 'oval' | 'square' | 'circle' | 'triangle' | 'diamond';
+
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'slideleft'
+  | 'slideright'
+  | 'slideup'
+  | 'slidedown'
+  | 'wipeleft'
+  | 'circleopen'
+  | 'spiral';
+
+export interface VideoEffects {
+  rotation?: number; // -180..180
+  flipH?: boolean;
+  flipV?: boolean;
+  zoomMode?: ZoomEffectMode;
+  zoomIntensity?: number; // 10..80 (%)
+  grayscale?: boolean;
+  sepia?: number; // 0..100
+  brightness?: number; // -50..50
+  contrast?: number; // -50..50
+  saturation?: number; // -100..100
+  blur?: number; // 0..20
+  fadeInSec?: number; // 0..3
+  fadeOutSec?: number; // 0..3
+  gridCount?: 1 | 4 | 8 | 9 | 16;
+  chromaEnabled?: boolean;
+  chromaColor?: string; // #RRGGBB
+  chromaSimilarity?: number; // 0.01..0.5
+  chromaBlend?: number; // 0..0.3
+  transitionIn?: TransitionType;
+  transitionDuration?: number; // 0.3..2
+  rainIntensity?: number; // 0..100
+  starsIntensity?: number; // 0..100
+  areaBlurEnabled?: boolean;
+  areaBlurShape?: AreaBlurShape;
+  areaBlurX?: number; // 0..100 (%)
+  areaBlurY?: number; // 0..100 (%)
+  areaBlurW?: number; // 5..100 (%)
+  areaBlurH?: number; // 5..100 (%)
+  areaBlurStrength?: number; // 2..40 (px)
+  magnifierEnabled?: boolean;
+  magnifierX?: number; // 0..100 (%)
+  magnifierY?: number; // 0..100 (%)
+  magnifierSize?: number; // 10..80 (%)
+  magnifierZoom?: number; // 1.2..4.0
+  magnifierCrosshair?: boolean;
+  magnifierColor?: string; // #RRGGBB
+  vignetteIntensity?: number; // 0..100
+  shakeIntensity?: number; // 1..100
+  shakeSpeed?: number; // 1..10
+  glitchIntensity?: number; // 1..100
+  frameRadius?: number; // 0..50 (%)
+  frameBorderWidth?: number; // 0..20 (px)
+  frameBorderColor?: string; // #RRGGBB
+  speed?: number; // 0.1..400
+}
+
 export interface VideoClip {
   id: string;
   mediaId: string;
@@ -40,6 +101,7 @@ export interface VideoClip {
   scale?: number; // % (100 = normal)
   posX?: number; // % offset (-100..100)
   posY?: number; // % offset (-100..100)
+  effects?: VideoEffects;
 }
 
 export interface AudioClip {

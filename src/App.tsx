@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Film, FolderOpen, Save, Upload } from 'lucide-react';
 import { CanvasGuideModal } from './components/CanvasGuideModal';
+import { EffectsPanel } from './components/EffectsPanel';
 import { ExportModal } from './components/ExportModal';
 import { MediaLibrary } from './components/MediaLibrary';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -9,6 +10,7 @@ import { SelectedItemRef, SelectedTarget, Timeline } from './components/Timeline
 import { UpdateModal } from './components/UpdateModal';
 import { VideoPreview } from './components/VideoPreview';
 import { WhisperModal } from './components/WhisperModal';
+import { calcDurationForSpeed } from './config/effectsCatalog';
 import {
   getDefaultShortcuts,
   loadShortcuts,
@@ -32,6 +34,7 @@ import type {
   TrackType,
   UpdateInfo,
   VideoClip,
+  VideoEffects,
   WhisperOptions,
 } from './types/editor';
 import { DEFAULT_TEXT_STYLE } from './utils/stylePresets';
@@ -103,6 +106,7 @@ export const App: React.FC = () => {
     }
   });
   const [showCanvasGuideModal, setShowCanvasGuideModal] = useState(false);
+  const [leftTab, setLeftTab] = useState<'media' | 'effects'>('media');
 
   const handleRestoreSnapshot = useCallback((snapshot: TimelineSnapshot) => {
     setMediaItems(snapshot.mediaItems);
@@ -884,6 +888,26 @@ export const App: React.FC = () => {
     setExportProgress(0);
   };
 
+  const handleApplyEffect = useCallback(
+    (clipId: string, patch: Partial<VideoEffects>, replace = false) => {
+      recordHistory();
+      setVideoClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          if (replace) {
+            const duration =
+              c.effects?.speed !== undefined ? calcDurationForSpeed(c, 1) : c.duration;
+            return { ...c, duration, effects: undefined };
+          }
+          const duration =
+            patch.speed !== undefined ? calcDurationForSpeed(c, patch.speed) : c.duration;
+          return { ...c, duration, effects: { ...(c.effects || {}), ...patch } };
+        })
+      );
+    },
+    [recordHistory]
+  );
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -935,14 +959,29 @@ export const App: React.FC = () => {
       </header>
 
       <main className="workspace-main">
-        <MediaLibrary
-          mediaItems={mediaItems}
-          tracks={tracks}
-          onImport={handleImport}
-          onImportPaths={handleImportPaths}
-          onAddToTrack={handleAddToTrack}
-          onRemoveMedia={handleRemoveMedia}
-        />
+        {leftTab === 'media' ? (
+          <MediaLibrary
+            mediaItems={mediaItems}
+            tracks={tracks}
+            onImport={handleImport}
+            onImportPaths={handleImportPaths}
+            onAddToTrack={handleAddToTrack}
+            onRemoveMedia={handleRemoveMedia}
+            onSwitchToEffects={() => setLeftTab('effects')}
+          />
+        ) : (
+          <aside className="panel media-panel">
+            <div className="panel-header">
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button className="btn btn-xs" onClick={() => setLeftTab('media')}>
+                  Medios
+                </button>
+                <h2 style={{ margin: 0 }}>Efectos</h2>
+              </div>
+            </div>
+            <EffectsPanel selectedVideo={selectedVideo} onApplyEffect={handleApplyEffect} />
+          </aside>
+        )}
 
         <VideoPreview
           aspectRatio={aspectRatio}

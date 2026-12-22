@@ -2,9 +2,9 @@
 
 Todos los cambios relevantes del proyecto se documentan en este archivo siguiendo [Versionado Semántico](https://semver.org/lang/es/).
 
-## [1.1.0] — Empaquetado autónomo
+## [1.1.0] — Empaquetado autónomo, Vista previa mejorada y Efectos
 ### Añadido
-- Empaquetado autónomo para Windows sin dependencias externas requeridas en el equipo destino:
+- **Empaquetado autónomo para Windows** sin dependencias externas requeridas en el equipo destino:
   - Integración de `ffmpeg-static` y `ffprobe-static` con `asarUnpack`.
   - Compilación de `scripts/transcribe_whisper.py` en binario independiente (`transcribe_whisper.exe`) mediante PyInstaller (`npm run build:whisper`) incluido en `extraResources`.
   - Módulo `electron/binPaths.ts` para resolver dinámicamente `ffmpeg`, `ffprobe` y `transcribe_whisper.exe` tanto en desarrollo como en el `.exe` instalado.
@@ -13,6 +13,22 @@ Todos los cambios relevantes del proyecto se documentan en este archivo siguiend
   - Modal de actualización con notas de la versión, botón **Descargar ahora** (descarga directa del `.exe`), **Ver en GitHub** y **"Ahorita no, joven"**.
   - Botón rojo **Actualizar** en la barra superior (antes de **Abrir**) visible únicamente cuando existe una versión más reciente.
   - Opciones en **Ayuda → Buscar actualizaciones...**, **Ayuda → Actualizar** (*Descarga directa (.exe)* / *Abrir Releases en GitHub*) y versión visible en **Acerca de CinemaCW**.
+- **Previsualizador y área de trabajo:**
+  - Soporte en vivo para videos de iPhone (`.mov` / HEVC) mediante generación automática de proxy H.264 para previsualización.
+  - Botón de **Pantalla completa** en el previsualizador (salida con `Esc`).
+  - Guía visual del lienzo (`16:9` y `9:16`) configurable desde **Configuración** (activar/desactivar, grosor `1–10 px` y color personalizado).
+  - Botón rojo para **cancelar exportación** en curso con diálogo de confirmación y bloqueo seguro de botones de generar subtítulos/exportar mientras hay procesos activos.
+- **Módulo de Efectos y Transiciones (Preview + Exportación FFmpeg):**
+  - Pestaña **Efectos** modular con adición unitaria (`+`) por clip y tarjetas editables/eliminables en el Inspector (con soporte `Ctrl+Z` / `Ctrl+Y` y persistencia `.ccw`).
+  - **Transformaciones y composición:** Rotar (`±90°` y ángulo libre `-180°` a `+180°`), Espejo H/V, Zoom animado (`In`/`Out`), Cuadrícula/Mosaico (`4`, `8`, `9`, `16`), **Lupa / Mira** interactiva, **Temblor (Shake)**, **Marco / Bordes redondeados** y **Velocidad (`0.1x–400x`)** con silenciado automático arriba de `16x`.
+  - **Color y filtros:** Blanco y Negro, Sepia, Brillo/Contraste/Saturación, Desenfoque (`Blur`), **Desenfoque por área** (6 figuras configurables), **Viñeta**, **Glitch / RGB Split** y **Croma (Chroma Key)**.
+  - **Transiciones y partículas:** Fade In/Out, transiciones de entrada (Disolvencia, Slide, Wipe, Apertura circular, Espiral), **Lluvia** y **Estrellas**.
+- **Documentación técnica y de calidad** en `docs/` (`ARQUITECTURA.md`, `REQUERIMIENTOS_FUNCIONALES.md`, `REQUERIMIENTOS_NO_FUNCIONALES.md`, `PLAN_CALIDAD.md`, `PLAN_PRUEBAS.md`, `EFECTOS_Y_TRANSICIONES.md` y `PLAN_PRUEBAS_EFECTOS.md`).
+
+### Corregido
+- Alineación entre la previsualización de subtítulos y el renderizado `.ass` en la exportación MP4.
+- Partículas de lluvia y estrellas en previsualización y FFmpeg con distribución orgánica y proporción correcta del lienzo.
+- Posicionamiento de la lupa sobre clips transformados (escala, posición, rotación y zoom) en el previsualizador.
 
 ## [1.0.1] — Corrección de script Whisper en instalador
 ### Corregido

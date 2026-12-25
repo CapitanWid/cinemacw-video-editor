@@ -34,6 +34,7 @@ export function useKeyboardShortcuts({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
+      if (e.code === 'Escape' && document.fullscreenElement) return;
 
       for (const def of SHORTCUT_DEFINITIONS) {
         const binding = shortcuts[def.id];

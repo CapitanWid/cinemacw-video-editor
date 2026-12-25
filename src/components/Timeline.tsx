@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -43,6 +43,8 @@ interface TimelineProps {
   onUpdateAudioClip: (id: string, patch: Partial<AudioClip>) => void;
   onUpdateSubtitle: (id: string, patch: Partial<SubtitleItem>) => void;
   onMoveGroup: (updates: Array<{ kind: 'video' | 'audio' | 'subtitle'; id: string; startTime: number }>) => void;
+  scrollPlayheadReq?: { id: number; align: 'start' | 'end' | 'auto' } | null;
+  zoomReq?: { id: number; dir: 'in' | 'out' } | null;
 }
 
 type GroupOrigPos = { kind: 'video' | 'audio' | 'subtitle'; id: string; origStart: number };
@@ -93,6 +95,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onUpdateAudioClip,
   onUpdateSubtitle,
   onMoveGroup,
+  scrollPlayheadReq,
+  zoomReq,
 }) => {
   const [pxPerSec, setPxPerSec] = useState(48);
   const [newTrackType, setNewTrackType] = useState<TrackType>('video');
@@ -105,6 +109,32 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const timelineSeconds = Math.max(30, Math.ceil(totalDuration + 10));
   const timelineWidth = timelineSeconds * pxPerSec;
+
+  useEffect(() => {
+    if (!scrollPlayheadReq || !lanesRef.current) return;
+    const lanes = lanesRef.current;
+    const x = currentTime * pxPerSec;
+    if (scrollPlayheadReq.align === 'start') {
+      lanes.scrollLeft = 0;
+    } else if (scrollPlayheadReq.align === 'end') {
+      lanes.scrollLeft = Math.max(0, x - lanes.clientWidth * 0.75);
+    } else {
+      if (x < lanes.scrollLeft + 32) {
+        lanes.scrollLeft = Math.max(0, x - 32);
+      } else if (x > lanes.scrollLeft + lanes.clientWidth - 32) {
+        lanes.scrollLeft = Math.max(0, x - lanes.clientWidth + 32);
+      }
+    }
+  }, [scrollPlayheadReq, currentTime, pxPerSec]);
+
+  useEffect(() => {
+    if (!zoomReq) return;
+    setPxPerSec((p) =>
+      zoomReq.dir === 'in'
+        ? Math.min(120, Math.round(p * 1.15))
+        : Math.max(20, Math.round(p * 0.87))
+    );
+  }, [zoomReq]);
 
   const isItemSelected = (kind: 'video' | 'audio' | 'subtitle', id: string) => {
     if (selected?.kind === kind && selected.id === id) return true;
@@ -488,11 +518,19 @@ export const Timeline: React.FC<TimelineProps> = ({
           )}
         </div>
 
-        <div className="zoom-controls">
+        <div
+          className="zoom-controls"
+          onWheel={(e) => {
+            e.preventDefault();
+            setPxPerSec((p) =>
+              e.deltaY < 0 ? Math.min(120, Math.round(p * 1.1)) : Math.max(20, Math.round(p * 0.9))
+            );
+          }}
+        >
           <button
             className="zoom-icon-btn"
             onClick={() => setPxPerSec((p) => Math.max(20, Math.round(p * 0.9)))}
-            title="Alejar (-10%)"
+            title="Alejar (Ctrl + -)"
           >
             <ZoomOut size={14} />
           </button>
@@ -506,7 +544,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           <button
             className="zoom-icon-btn"
             onClick={() => setPxPerSec((p) => Math.min(120, Math.round(p * 1.1)))}
-            title="Acercar (+10%)"
+            title="Acercar (Ctrl + +)"
           >
             <ZoomIn size={14} />
           </button>
@@ -573,8 +611,35 @@ export const Timeline: React.FC<TimelineProps> = ({
           className="timeline-lanes-scroll"
           ref={lanesRef}
           onWheel={(e) => {
-            if (headersRef.current && e.deltaY !== 0) {
-              headersRef.current.scrollTop += e.deltaY;
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              setPxPerSec((p) =>
+                e.deltaY < 0
+                  ? Math.min(120, Math.round(p * 1.1))
+                  : Math.max(20, Math.round(p * 0.9))
+              );
+              return;
+            }
+            if (e.shiftKey) {
+              if (headersRef.current && e.deltaY !== 0) {
+                headersRef.current.scrollTop += e.deltaY;
+              }
+              return;
+            }
+            if (e.deltaY !== 0) {
+              e.preventDefault();
+              const stepSec = e.deltaY > 0 ? 10 : -10;
+              const nextTime = Math.max(0, Math.min(totalDuration, Number((currentTime + stepSec).toFixed(3))));
+              onSeek(nextTime);
+              const lanes = lanesRef.current;
+              if (lanes) {
+                const x = nextTime * pxPerSec;
+                if (x < lanes.scrollLeft + 32) {
+                  lanes.scrollLeft = Math.max(0, x - 32);
+                } else if (x > lanes.scrollLeft + lanes.clientWidth - 32) {
+                  lanes.scrollLeft = Math.max(0, x - lanes.clientWidth + 32);
+                }
+              }
             }
           }}
         >

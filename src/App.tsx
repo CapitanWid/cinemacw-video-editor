@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, FolderOpen, Save, Upload } from 'lucide-react';
+import { Film, FolderOpen, Save, Upload, Wand2 } from 'lucide-react';
 import { CanvasGuideModal } from './components/CanvasGuideModal';
 import { EffectsPanel } from './components/EffectsPanel';
 import { ExportModal } from './components/ExportModal';
@@ -63,6 +63,16 @@ export const App: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [selected, setSelected] = useState<SelectedTarget>(null);
   const [multiSelected, setMultiSelected] = useState<SelectedItemRef[]>([]);
+  const [clipboard, setClipboard] = useState<{
+    videos: VideoClip[];
+    audios: AudioClip[];
+    subtitles: SubtitleItem[];
+  } | null>(null);
+  const [scrollPlayheadReq, setScrollPlayheadReq] = useState<{
+    id: number;
+    align: 'start' | 'end' | 'auto';
+  } | null>(null);
+  const [zoomReq, setZoomReq] = useState<{ id: number; dir: 'in' | 'out' } | null>(null);
 
   const [whisperModel, setWhisperModel] = useState<WhisperOptions['model']>('small');
   const [whisperLang, setWhisperLang] = useState<WhisperOptions['language']>('es');
@@ -123,12 +133,14 @@ export const App: React.FC = () => {
     onRestore: handleRestoreSnapshot,
   });
 
-  const totalDuration = useMemo(() => {
+  const projectEnd = useMemo(() => {
     const vMax = videoClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
     const aMax = audioClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
     const sMax = subtitles.reduce((m, s) => Math.max(m, s.startTime + s.duration), 0);
-    return Math.max(10, vMax, aMax, sMax);
+    return Math.max(0, vMax, aMax, sMax);
   }, [videoClips, audioClips, subtitles]);
+
+  const totalDuration = useMemo(() => Math.max(10, projectEnd), [projectEnd]);
 
   const buildProjectPayload = useCallback((): CinemaProjectFile => {
     return {
@@ -804,11 +816,182 @@ export const App: React.FC = () => {
     [recordContinuousHistory]
   );
 
+  const handleCopySelected = useCallback(() => {
+    const targets = multiSelected.length > 0 ? multiSelected : selected ? [selected] : [];
+    if (targets.length === 0) return;
+    const vidIds = new Set(targets.filter((t) => t.kind === 'video').map((t) => t.id));
+    const audIds = new Set(targets.filter((t) => t.kind === 'audio').map((t) => t.id));
+    const subIds = new Set(targets.filter((t) => t.kind === 'subtitle').map((t) => t.id));
+
+    const videos = videoClips
+      .filter((c) => vidIds.has(c.id))
+      .map((c) => ({ ...c, effects: c.effects ? { ...c.effects } : undefined }));
+    const audios = audioClips.filter((c) => audIds.has(c.id)).map((c) => ({ ...c }));
+    const subs = subtitles
+      .filter((s) => subIds.has(s.id))
+      .map((s) => ({ ...s, style: { ...s.style } }));
+
+    if (videos.length === 0 && audios.length === 0 && subs.length === 0) return;
+    setClipboard({ videos, audios, subtitles: subs });
+  }, [multiSelected, selected, videoClips, audioClips, subtitles]);
+
+  const handleCutSelected = useCallback(() => {
+    handleCopySelected();
+    handleDeleteSelected();
+  }, [handleCopySelected, handleDeleteSelected]);
+
+  const handlePasteSelected = useCallback(() => {
+    if (!clipboard) return;
+    const allItems = [...clipboard.videos, ...clipboard.audios, ...clipboard.subtitles];
+    if (allItems.length === 0) return;
+
+    recordHistory();
+    const minStart = Math.min(...allItems.map((item) => item.startTime));
+    const pasteBase = Math.max(0, currentTime);
+
+    const nextTracks = [...tracks];
+    const nextVideos = [...videoClips];
+    const nextAudios = [...audioClips];
+    const nextSubs = [...subtitles];
+    const pastedRefs: SelectedItemRef[] = [];
+
+    const resolveTrackId = (
+      preferredTrackId: string,
+      type: TrackType,
+      startTime: number,
+      duration: number
+    ): string => {
+      const overlaps = (tid: string) => {
+        const list =
+          type === 'video'
+            ? nextVideos.filter((c) => c.trackId === tid)
+            : type === 'audio'
+              ? nextAudios.filter((c) => c.trackId === tid)
+              : nextSubs.filter((s) => s.trackId === tid);
+        const end = startTime + duration;
+        return list.some((c) => startTime < c.startTime + c.duration - 0.01 && end > c.startTime + 0.01);
+      };
+
+      if (nextTracks.some((t) => t.id === preferredTrackId && t.type === type) && !overlaps(preferredTrackId)) {
+        return preferredTrackId;
+      }
+      const freeTrack = nextTracks.find((t) => t.type === type && !overlaps(t.id));
+      if (freeTrack) return freeTrack.id;
+
+      const count = nextTracks.filter((t) => t.type === type).length + 1;
+      const prefix = type === 'video' ? 'Video' : type === 'audio' ? 'Audio' : 'Texto';
+      const newTrack: Track = { id: uid(`t_${type}`), name: `${prefix} ${count}`, type };
+      if (type === 'audio') nextTracks.push(newTrack);
+      else nextTracks.unshift(newTrack);
+      return newTrack.id;
+    };
+
+    clipboard.videos.forEach((v) => {
+      const startTime = Number((pasteBase + (v.startTime - minStart)).toFixed(3));
+      const trackId = resolveTrackId(v.trackId, 'video', startTime, v.duration);
+      const id = uid('v');
+      nextVideos.push({ ...v, id, trackId, startTime, effects: v.effects ? { ...v.effects } : undefined });
+      pastedRefs.push({ kind: 'video', id });
+    });
+
+    clipboard.audios.forEach((a) => {
+      const startTime = Number((pasteBase + (a.startTime - minStart)).toFixed(3));
+      const trackId = resolveTrackId(a.trackId, 'audio', startTime, a.duration);
+      const id = uid('a');
+      nextAudios.push({ ...a, id, trackId, startTime });
+      pastedRefs.push({ kind: 'audio', id });
+    });
+
+    clipboard.subtitles.forEach((s) => {
+      const startTime = Number((pasteBase + (s.startTime - minStart)).toFixed(3));
+      const trackId = resolveTrackId(s.trackId, 'subtitle', startTime, s.duration);
+      const id = uid('s');
+      nextSubs.push({ ...s, id, trackId, startTime, style: { ...s.style } });
+      pastedRefs.push({ kind: 'subtitle', id });
+    });
+
+    setTracks(nextTracks);
+    setVideoClips(nextVideos);
+    setAudioClips(nextAudios);
+    setSubtitles(nextSubs);
+    if (pastedRefs.length > 1) {
+      setMultiSelected(pastedRefs);
+      setSelected(pastedRefs[0]);
+    } else if (pastedRefs.length === 1) {
+      setMultiSelected([]);
+      setSelected(pastedRefs[0]);
+    }
+  }, [clipboard, currentTime, tracks, videoClips, audioClips, subtitles, recordHistory]);
+
+  const handleSelectAll = useCallback(() => {
+    const allRefs: SelectedItemRef[] = [
+      ...videoClips.map((c) => ({ kind: 'video' as const, id: c.id })),
+      ...audioClips.map((c) => ({ kind: 'audio' as const, id: c.id })),
+      ...subtitles.map((s) => ({ kind: 'subtitle' as const, id: s.id })),
+    ];
+    if (allRefs.length === 0) return;
+    setMultiSelected(allRefs);
+    setSelected(allRefs[0]);
+  }, [videoClips, audioClips, subtitles]);
+
+  const handleClearSelection = useCallback(() => {
+    setMultiSelected([]);
+    setSelected(null);
+  }, []);
+
+  const handleToggleMuteSelected = useCallback(() => {
+    const targets = multiSelected.length > 0 ? multiSelected : selected ? [selected] : [];
+    const vidIds = new Set(targets.filter((t) => t.kind === 'video').map((t) => t.id));
+    const audIds = new Set(targets.filter((t) => t.kind === 'audio').map((t) => t.id));
+    if (vidIds.size === 0 && audIds.size === 0) return;
+
+    const allMuted =
+      videoClips.filter((c) => vidIds.has(c.id)).every((c) => c.muted) &&
+      audioClips.filter((c) => audIds.has(c.id)).every((c) => c.muted);
+    const nextMuted = !allMuted;
+
+    recordHistory();
+    if (vidIds.size > 0) {
+      setVideoClips((prev) => prev.map((c) => (vidIds.has(c.id) ? { ...c, muted: nextMuted } : c)));
+    }
+    if (audIds.size > 0) {
+      setAudioClips((prev) => prev.map((c) => (audIds.has(c.id) ? { ...c, muted: nextMuted } : c)));
+    }
+  }, [multiSelected, selected, videoClips, audioClips, recordHistory]);
+
   const shortcutHandlers = useMemo(
     () => ({
       playPause: () => setIsPlaying((p) => !p),
       splitClip: handleSplitSelected,
       deleteSelected: handleDeleteSelected,
+      copySelected: handleCopySelected,
+      cutSelected: handleCutSelected,
+      pasteSelected: handlePasteSelected,
+      selectAll: handleSelectAll,
+      clearSelection: handleClearSelection,
+      toggleMute: handleToggleMuteSelected,
+      stepBackward: () => {
+        setIsPlaying(false);
+        setCurrentTime((t) => Math.max(0, Number((t - 0.5).toFixed(3))));
+        setScrollPlayheadReq((r) => ({ id: (r?.id ?? 0) + 1, align: 'auto' }));
+      },
+      stepForward: () => {
+        setIsPlaying(false);
+        setCurrentTime((t) => Math.min(totalDuration, Number((t + 0.5).toFixed(3))));
+        setScrollPlayheadReq((r) => ({ id: (r?.id ?? 0) + 1, align: 'auto' }));
+      },
+      jumpToStart: () => {
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setScrollPlayheadReq((r) => ({ id: (r?.id ?? 0) + 1, align: 'start' }));
+      },
+      jumpToEnd: () => {
+        setIsPlaying(false);
+        setCurrentTime(projectEnd);
+        setScrollPlayheadReq((r) => ({ id: (r?.id ?? 0) + 1, align: 'end' }));
+      },
+      zoomInTimeline: () => setZoomReq((z) => ({ id: (z?.id ?? 0) + 1, dir: 'in' })),
+      zoomOutTimeline: () => setZoomReq((z) => ({ id: (z?.id ?? 0) + 1, dir: 'out' })),
       undo,
       redo,
       saveProject: () => {
@@ -818,7 +1001,22 @@ export const App: React.FC = () => {
         handleOpenProject();
       },
     }),
-    [handleSplitSelected, handleDeleteSelected, undo, redo, handleSaveProject, handleOpenProject]
+    [
+      handleSplitSelected,
+      handleDeleteSelected,
+      handleCopySelected,
+      handleCutSelected,
+      handlePasteSelected,
+      handleSelectAll,
+      handleClearSelection,
+      handleToggleMuteSelected,
+      totalDuration,
+      projectEnd,
+      undo,
+      redo,
+      handleSaveProject,
+      handleOpenProject,
+    ]
   );
 
   useKeyboardShortcuts({
@@ -971,12 +1169,20 @@ export const App: React.FC = () => {
           />
         ) : (
           <aside className="panel media-panel">
-            <div className="panel-header">
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <button className="btn btn-xs" onClick={() => setLeftTab('media')}>
+            <div className="panel-tabs-header">
+              <div className="panel-tabs-group">
+                <button
+                  type="button"
+                  className="panel-tab"
+                  onClick={() => setLeftTab('media')}
+                  title="Ir a Medios"
+                  aria-selected="false"
+                >
                   Medios
                 </button>
-                <h2 style={{ margin: 0 }}>Efectos</h2>
+                <button type="button" className="panel-tab active" aria-selected="true">
+                  <Wand2 size={13} /> Efectos
+                </button>
               </div>
             </div>
             <EffectsPanel selectedVideo={selectedVideo} onApplyEffect={handleApplyEffect} />
@@ -1083,6 +1289,8 @@ export const App: React.FC = () => {
           setSubtitles((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
         }}
         onMoveGroup={handleMoveGroup}
+        scrollPlayheadReq={scrollPlayheadReq}
+        zoomReq={zoomReq}
       />
 
       {showWhisperModal && (

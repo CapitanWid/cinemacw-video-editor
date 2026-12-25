@@ -2,6 +2,18 @@ export type ShortcutActionId =
   | 'playPause'
   | 'splitClip'
   | 'deleteSelected'
+  | 'copySelected'
+  | 'cutSelected'
+  | 'pasteSelected'
+  | 'selectAll'
+  | 'clearSelection'
+  | 'toggleMute'
+  | 'stepBackward'
+  | 'stepForward'
+  | 'jumpToStart'
+  | 'jumpToEnd'
+  | 'zoomInTimeline'
+  | 'zoomOutTimeline'
   | 'undo'
   | 'redo'
   | 'saveProject'
@@ -41,6 +53,78 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Eliminar seleccionado',
     description: 'Elimina el clip o elementos seleccionados en la línea de tiempo.',
     defaultBinding: { code: 'Delete' },
+  },
+  {
+    id: 'copySelected',
+    label: 'Copiar selección',
+    description: 'Copia los clips o subtítulos seleccionados al portapapeles.',
+    defaultBinding: { code: 'KeyC', ctrl: true },
+  },
+  {
+    id: 'cutSelected',
+    label: 'Cortar selección',
+    description: 'Corta los clips o subtítulos seleccionados al portapapeles.',
+    defaultBinding: { code: 'KeyX', ctrl: true },
+  },
+  {
+    id: 'pasteSelected',
+    label: 'Pegar en cabezal',
+    description: 'Pega los clips o subtítulos copiados en la posición del cabezal.',
+    defaultBinding: { code: 'KeyV', ctrl: true },
+  },
+  {
+    id: 'selectAll',
+    label: 'Seleccionar todo',
+    description: 'Selecciona todos los clips y subtítulos de la línea de tiempo.',
+    defaultBinding: { code: 'KeyA', ctrl: true },
+  },
+  {
+    id: 'clearSelection',
+    label: 'Deseleccionar todo',
+    description: 'Limpia la selección actual en la línea de tiempo.',
+    defaultBinding: { code: 'Escape' },
+  },
+  {
+    id: 'toggleMute',
+    label: 'Silenciar / activar audio',
+    description: 'Alterna el silencio (mute) en los clips de video o audio seleccionados.',
+    defaultBinding: { code: 'KeyM' },
+  },
+  {
+    id: 'stepBackward',
+    label: 'Retroceder 0.5 s',
+    description: 'Mueve el cabezal 0.5 segundos hacia atrás.',
+    defaultBinding: { code: 'ArrowLeft' },
+  },
+  {
+    id: 'stepForward',
+    label: 'Avanzar 0.5 s',
+    description: 'Mueve el cabezal 0.5 segundos hacia adelante.',
+    defaultBinding: { code: 'ArrowRight' },
+  },
+  {
+    id: 'jumpToStart',
+    label: 'Ir al inicio (0.0 s)',
+    description: 'Lleva el cabezal al segundo 0.0 del proyecto.',
+    defaultBinding: { code: 'ArrowLeft', ctrl: true },
+  },
+  {
+    id: 'jumpToEnd',
+    label: 'Ir al final del proyecto',
+    description: 'Lleva el cabezal al extremo derecho del último clip.',
+    defaultBinding: { code: 'ArrowRight', ctrl: true },
+  },
+  {
+    id: 'zoomInTimeline',
+    label: 'Acercar línea de tiempo',
+    description: 'Aumenta el zoom horizontal de la línea de tiempo.',
+    defaultBinding: { code: 'Equal', ctrl: true },
+  },
+  {
+    id: 'zoomOutTimeline',
+    label: 'Alejar línea de tiempo',
+    description: 'Reduce el zoom horizontal de la línea de tiempo.',
+    defaultBinding: { code: 'Minus', ctrl: true },
   },
   {
     id: 'undo',
@@ -109,11 +193,13 @@ export function saveShortcuts(map: ShortcutMap): void {
 }
 
 export function matchesShortcut(e: KeyboardEvent, binding: ShortcutBinding): boolean {
-  if (e.code !== binding.code) return false;
   if (Boolean(e.shiftKey) !== Boolean(binding.shift)) return false;
   if (Boolean(e.ctrlKey || e.metaKey) !== Boolean(binding.ctrl)) return false;
   if (Boolean(e.altKey) !== Boolean(binding.alt)) return false;
-  return true;
+  if (e.code === binding.code) return true;
+  if (binding.code === 'Equal' && (e.code === 'NumpadAdd' || e.key === '+')) return true;
+  if (binding.code === 'Minus' && (e.code === 'NumpadSubtract' || e.key === '-')) return true;
+  return false;
 }
 
 export function areBindingsEqual(a: ShortcutBinding, b: ShortcutBinding): boolean {
@@ -149,6 +235,7 @@ export function bindingFromKeyboardEvent(e: KeyboardEvent): ShortcutBinding | nu
 const CODE_LABELS: Record<string, string> = {
   Space: 'Espacio',
   Delete: 'Supr',
+  Escape: 'Esc',
   Backspace: 'Retroceso',
   Enter: 'Enter',
   NumpadEnter: 'Enter',
@@ -160,7 +247,9 @@ const CODE_LABELS: Record<string, string> = {
   Period: '.',
   Slash: '/',
   Minus: '-',
-  Equal: '=',
+  Equal: '+',
+  NumpadAdd: '+',
+  NumpadSubtract: '-',
 };
 
 function formatKeyCode(code: string): string {

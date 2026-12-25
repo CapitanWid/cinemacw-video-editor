@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -43,13 +43,22 @@ interface TimelineProps {
   onUpdateAudioClip: (id: string, patch: Partial<AudioClip>) => void;
   onUpdateSubtitle: (id: string, patch: Partial<SubtitleItem>) => void;
   onMoveGroup: (updates: Array<{ kind: 'video' | 'audio' | 'subtitle'; id: string; startTime: number }>) => void;
+  scrollPlayheadReq?: { id: number; align: 'start' | 'end' | 'auto' } | null;
+  zoomReq?: { id: number; dir: 'in' | 'out' } | null;
 }
 
-type GroupOrigPos = { kind: 'video' | 'audio' | 'subtitle'; id: string; origStart: number };
+type GroupOrigPos = {
+  kind: 'video' | 'audio' | 'subtitle';
+  id: string;
+  trackId: string;
+  origStart: number;
+  duration: number;
+};
 
 type DragState = {
   kind: 'video' | 'audio' | 'subtitle' | 'playhead' | 'marquee';
   id?: string;
+  origTrackId?: string;
   mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee';
   startX: number;
   startY: number;
@@ -93,6 +102,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onUpdateAudioClip,
   onUpdateSubtitle,
   onMoveGroup,
+  scrollPlayheadReq,
+  zoomReq,
 }) => {
   const [pxPerSec, setPxPerSec] = useState(48);
   const [newTrackType, setNewTrackType] = useState<TrackType>('video');
@@ -106,9 +117,109 @@ export const Timeline: React.FC<TimelineProps> = ({
   const timelineSeconds = Math.max(30, Math.ceil(totalDuration + 10));
   const timelineWidth = timelineSeconds * pxPerSec;
 
+  useEffect(() => {
+    if (!scrollPlayheadReq || !lanesRef.current) return;
+    const lanes = lanesRef.current;
+    const x = currentTime * pxPerSec;
+    if (scrollPlayheadReq.align === 'start') {
+      lanes.scrollLeft = 0;
+    } else if (scrollPlayheadReq.align === 'end') {
+      lanes.scrollLeft = Math.max(0, x - lanes.clientWidth * 0.75);
+    } else {
+      if (x < lanes.scrollLeft + 32) {
+        lanes.scrollLeft = Math.max(0, x - 32);
+      } else if (x > lanes.scrollLeft + lanes.clientWidth - 32) {
+        lanes.scrollLeft = Math.max(0, x - lanes.clientWidth + 32);
+      }
+    }
+  }, [scrollPlayheadReq, currentTime, pxPerSec]);
+
+  useEffect(() => {
+    if (!zoomReq) return;
+    setPxPerSec((p) =>
+      zoomReq.dir === 'in'
+        ? Math.min(120, Math.round(p * 1.15))
+        : Math.max(20, Math.round(p * 0.87))
+    );
+  }, [zoomReq]);
+
   const isItemSelected = (kind: 'video' | 'audio' | 'subtitle', id: string) => {
     if (selected?.kind === kind && selected.id === id) return true;
     return multiSelected.some((m) => m.kind === kind && m.id === id);
+  };
+
+  const getTrackNeighbors = (
+    kind: 'video' | 'audio' | 'subtitle',
+    trackId: string,
+    excludeIds: Set<string>
+  ): Array<{ startTime: number; duration: number }> => {
+    const list =
+      kind === 'video'
+        ? videoClips.filter((c) => c.trackId === trackId && !excludeIds.has(c.id))
+        : kind === 'audio'
+          ? audioClips.filter((c) => c.trackId === trackId && !excludeIds.has(c.id))
+          : subtitles.filter((s) => s.trackId === trackId && !excludeIds.has(s.id));
+    return list
+      .map((item) => ({ startTime: item.startTime, duration: item.duration }))
+      .sort((a, b) => a.startTime - b.startTime);
+  };
+
+  const getItemTrackId = (kind: 'video' | 'audio' | 'subtitle', id?: string): string | undefined => {
+    if (!id) return undefined;
+    if (kind === 'video') return videoClips.find((v) => v.id === id)?.trackId;
+    if (kind === 'audio') return audioClips.find((a) => a.id === id)?.trackId;
+    return subtitles.find((s) => s.id === id)?.trackId;
+  };
+
+  const clampMoveStart = (
+    kind: 'video' | 'audio' | 'subtitle',
+    id: string,
+    trackId: string,
+    isSameTrack: boolean,
+    origStart: number,
+    dur: number,
+    desiredStart: number
+  ): { startTime: number; fits: boolean } => {
+    const neighbors = getTrackNeighbors(kind, trackId, new Set([id]));
+    if (isSameTrack) {
+      let minStart = 0;
+      let maxStart = Infinity;
+      for (const n of neighbors) {
+        const nEnd = n.startTime + n.duration;
+        if (nEnd <= origStart + 0.01) {
+          minStart = Math.max(minStart, nEnd);
+        } else if (n.startTime >= origStart + dur - 0.01) {
+          maxStart = Math.min(maxStart, n.startTime - dur);
+        }
+      }
+      if (maxStart < minStart) maxStart = minStart;
+      return { startTime: Math.max(minStart, Math.min(maxStart, desiredStart)), fits: true };
+    }
+
+    // Al cambiar de pista: buscar si cabe en el punto deseado o ajustarse al hueco válido más cercano
+    const gaps: Array<{ start: number; end: number }> = [];
+    let cursor = 0;
+    for (const n of neighbors) {
+      if (n.startTime - cursor >= dur - 0.001) {
+        gaps.push({ start: cursor, end: n.startTime });
+      }
+      cursor = Math.max(cursor, n.startTime + n.duration);
+    }
+    gaps.push({ start: cursor, end: Infinity });
+
+    let bestStart = desiredStart;
+    let bestDist = Infinity;
+    for (const g of gaps) {
+      const gMax = g.end === Infinity ? Infinity : g.end - dur;
+      if (gMax < g.start - 0.001) continue;
+      const candidate = Math.max(g.start, Math.min(gMax, desiredStart));
+      const dist = Math.abs(candidate - desiredStart);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestStart = candidate;
+      }
+    }
+    return { startTime: bestStart, fits: bestDist < Infinity };
   };
 
   const handleMouseMove = (e: MouseEvent) => {
@@ -139,10 +250,25 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     const deltaSec = (e.clientX - d.startX) / pxPerSec;
 
-    // Movimiento masivo horizontal de todos los clips seleccionados
+    // Movimiento masivo horizontal de todos los clips seleccionados (bloqueando colisiones en cada pista)
     if (d.mode === 'move' && d.groupItems && d.groupItems.length > 1) {
       const minOrig = Math.min(...d.groupItems.map((g) => g.origStart));
-      const clampedDelta = Math.max(-minOrig, deltaSec);
+      const groupIds = new Set(d.groupItems.map((g) => g.id));
+      let minDelta = -minOrig;
+      let maxDelta = Infinity;
+      for (const g of d.groupItems) {
+        const neighbors = getTrackNeighbors(g.kind, g.trackId, groupIds);
+        for (const n of neighbors) {
+          const nEnd = n.startTime + n.duration;
+          if (nEnd <= g.origStart + 0.01) {
+            minDelta = Math.max(minDelta, nEnd - g.origStart);
+          } else if (n.startTime >= g.origStart + g.duration - 0.01) {
+            maxDelta = Math.min(maxDelta, n.startTime - (g.origStart + g.duration));
+          }
+        }
+      }
+      if (maxDelta < minDelta) maxDelta = minDelta;
+      const clampedDelta = Math.max(minDelta, Math.min(maxDelta, deltaSec));
       onMoveGroup(
         d.groupItems.map((g) => ({
           kind: g.kind,
@@ -170,36 +296,82 @@ export const Timeline: React.FC<TimelineProps> = ({
       setDragOverTrackId(targetTrackId ?? null);
     }
 
-    if (d.kind === 'subtitle' && d.id) {
+    if (d.kind === 'playhead' || d.kind === 'marquee' || !d.id) return;
+    const activeTrackId = d.origTrackId ?? getItemTrackId(d.kind, d.id);
+
+    // Límites de vecinos para trim-left y trim-right
+    let neighborMinStart = 0;
+    let neighborMaxEnd = Infinity;
+    if ((d.mode === 'trim-left' || d.mode === 'trim-right') && activeTrackId) {
+      const neighbors = getTrackNeighbors(d.kind, activeTrackId, new Set([d.id]));
+      for (const n of neighbors) {
+        const nEnd = n.startTime + n.duration;
+        if (nEnd <= d.origStart + 0.01) {
+          neighborMinStart = Math.max(neighborMinStart, nEnd);
+        } else if (n.startTime >= d.origStart + d.origDuration - 0.01) {
+          neighborMaxEnd = Math.min(neighborMaxEnd, n.startTime);
+        }
+      }
+    }
+
+    if (d.kind === 'subtitle') {
       if (d.mode === 'move') {
+        const destTrack = targetTrackId ?? activeTrackId;
+        const desired = Math.max(0, d.origStart + deltaSec);
+        const clamped = destTrack
+          ? clampMoveStart(
+              'subtitle',
+              d.id,
+              destTrack,
+              destTrack === activeTrackId,
+              d.origStart,
+              d.origDuration,
+              desired
+            )
+          : { startTime: desired, fits: true };
         onUpdateSubtitle(d.id, {
-          startTime: Math.max(0, d.origStart + deltaSec),
-          ...(targetTrackId ? { trackId: targetTrackId } : {}),
+          startTime: clamped.startTime,
+          ...(targetTrackId && clamped.fits ? { trackId: targetTrackId } : {}),
         });
       } else if (d.mode === 'trim-left') {
         const clampedDelta = Math.min(deltaSec, d.origDuration - 0.2);
-        const newStart = Math.max(0, d.origStart + clampedDelta);
+        const newStart = Math.max(neighborMinStart, d.origStart + clampedDelta);
         const actualDelta = newStart - d.origStart;
         onUpdateSubtitle(d.id, {
           startTime: newStart,
           duration: Math.max(0.2, d.origDuration - actualDelta),
         });
       } else if (d.mode === 'trim-right') {
-        onUpdateSubtitle(d.id, { duration: Math.max(0.2, d.origDuration + deltaSec) });
+        const maxDur = Math.max(0.2, neighborMaxEnd - d.origStart);
+        onUpdateSubtitle(d.id, {
+          duration: Math.max(0.2, Math.min(maxDur, d.origDuration + deltaSec)),
+        });
       }
       return;
     }
 
     const updateClip = d.kind === 'video' ? onUpdateVideoClip : onUpdateAudioClip;
-    if (!d.id) return;
 
     if (d.mode === 'move') {
+      const destTrack = targetTrackId ?? activeTrackId;
+      const desired = Math.max(0, d.origStart + deltaSec);
+      const clamped = destTrack
+        ? clampMoveStart(
+            d.kind,
+            d.id,
+            destTrack,
+            destTrack === activeTrackId,
+            d.origStart,
+            d.origDuration,
+            desired
+          )
+        : { startTime: desired, fits: true };
       updateClip(d.id, {
-        startTime: Math.max(0, d.origStart + deltaSec),
-        ...(targetTrackId ? { trackId: targetTrackId } : {}),
+        startTime: clamped.startTime,
+        ...(targetTrackId && clamped.fits ? { trackId: targetTrackId } : {}),
       });
     } else if (d.mode === 'trim-left') {
-      const minDelta = Math.max(-d.origSourceStart, -d.origStart);
+      const minDelta = Math.max(-d.origSourceStart, neighborMinStart - d.origStart);
       const maxDelta = d.origDuration - 0.2;
       const clamped = Math.max(minDelta, Math.min(maxDelta, deltaSec));
       updateClip(d.id, {
@@ -208,7 +380,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         duration: d.origDuration - clamped,
       });
     } else if (d.mode === 'trim-right') {
-      const maxDur = d.maxDuration - d.origSourceStart;
+      const maxDur = Math.min(d.maxDuration - d.origSourceStart, neighborMaxEnd - d.origStart);
       const newDur = Math.max(0.2, Math.min(maxDur, d.origDuration + deltaSec));
       updateClip(d.id, { duration: newDur });
     }
@@ -285,14 +457,20 @@ export const Timeline: React.FC<TimelineProps> = ({
       .map((item) => {
         if (item.kind === 'video') {
           const c = videoClips.find((v) => v.id === item.id);
-          return c ? { kind: 'video' as const, id: c.id, origStart: c.startTime } : null;
+          return c
+            ? { kind: 'video' as const, id: c.id, trackId: c.trackId, origStart: c.startTime, duration: c.duration }
+            : null;
         }
         if (item.kind === 'audio') {
           const c = audioClips.find((a) => a.id === item.id);
-          return c ? { kind: 'audio' as const, id: c.id, origStart: c.startTime } : null;
+          return c
+            ? { kind: 'audio' as const, id: c.id, trackId: c.trackId, origStart: c.startTime, duration: c.duration }
+            : null;
         }
         const s = subtitles.find((sb) => sb.id === item.id);
-        return s ? { kind: 'subtitle' as const, id: s.id, origStart: s.startTime } : null;
+        return s
+          ? { kind: 'subtitle' as const, id: s.id, trackId: s.trackId, origStart: s.startTime, duration: s.duration }
+          : null;
       })
       .filter((x): x is GroupOrigPos => x !== null);
   };
@@ -334,6 +512,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       {
         kind,
         id,
+        origTrackId: getItemTrackId(kind, id),
         mode: 'move',
         startX: e.clientX,
         startY: e.clientY,
@@ -488,11 +667,19 @@ export const Timeline: React.FC<TimelineProps> = ({
           )}
         </div>
 
-        <div className="zoom-controls">
+        <div
+          className="zoom-controls"
+          onWheel={(e) => {
+            e.preventDefault();
+            setPxPerSec((p) =>
+              e.deltaY < 0 ? Math.min(120, Math.round(p * 1.1)) : Math.max(20, Math.round(p * 0.9))
+            );
+          }}
+        >
           <button
             className="zoom-icon-btn"
             onClick={() => setPxPerSec((p) => Math.max(20, Math.round(p * 0.9)))}
-            title="Alejar (-10%)"
+            title="Alejar (Ctrl + -)"
           >
             <ZoomOut size={14} />
           </button>
@@ -506,7 +693,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           <button
             className="zoom-icon-btn"
             onClick={() => setPxPerSec((p) => Math.min(120, Math.round(p * 1.1)))}
-            title="Acercar (+10%)"
+            title="Acercar (Ctrl + +)"
           >
             <ZoomIn size={14} />
           </button>
@@ -573,8 +760,35 @@ export const Timeline: React.FC<TimelineProps> = ({
           className="timeline-lanes-scroll"
           ref={lanesRef}
           onWheel={(e) => {
-            if (headersRef.current && e.deltaY !== 0) {
-              headersRef.current.scrollTop += e.deltaY;
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              setPxPerSec((p) =>
+                e.deltaY < 0
+                  ? Math.min(120, Math.round(p * 1.1))
+                  : Math.max(20, Math.round(p * 0.9))
+              );
+              return;
+            }
+            if (e.shiftKey) {
+              if (headersRef.current && e.deltaY !== 0) {
+                headersRef.current.scrollTop += e.deltaY;
+              }
+              return;
+            }
+            if (e.deltaY !== 0) {
+              e.preventDefault();
+              const stepSec = e.deltaY > 0 ? 10 : -10;
+              const nextTime = Math.max(0, Math.min(totalDuration, Number((currentTime + stepSec).toFixed(3))));
+              onSeek(nextTime);
+              const lanes = lanesRef.current;
+              if (lanes) {
+                const x = nextTime * pxPerSec;
+                if (x < lanes.scrollLeft + 32) {
+                  lanes.scrollLeft = Math.max(0, x - 32);
+                } else if (x > lanes.scrollLeft + lanes.clientWidth - 32) {
+                  lanes.scrollLeft = Math.max(0, x - lanes.clientWidth + 32);
+                }
+              }
             }
           }}
         >

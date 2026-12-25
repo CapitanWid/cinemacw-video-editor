@@ -13,10 +13,13 @@ Todos los cambios relevantes del proyecto se documentan en este archivo siguiend
   - Modal de actualización con notas de la versión, botón **Descargar ahora** (descarga directa del `.exe`), **Ver en GitHub** y **"Ahorita no, joven"**.
   - Botón rojo **Actualizar** en la barra superior (antes de **Abrir**) visible únicamente cuando existe una versión más reciente.
   - Opciones en **Ayuda → Buscar actualizaciones...**, **Ayuda → Actualizar** (*Descarga directa (.exe)* / *Abrir Releases en GitHub*) y versión visible en **Acerca de CinemaCW**.
-- **Previsualizador y área de trabajo:**
+- **Previsualizador, UI y Línea de Tiempo:**
   - Soporte en vivo para videos de iPhone (`.mov` / HEVC) mediante generación automática de proxy H.264 para previsualización.
   - Botón de **Pantalla completa** en el previsualizador (salida con `Esc`).
   - Guía visual del lienzo (`16:9` y `9:16`) configurable desde **Configuración** (activar/desactivar, grosor `1–10 px` y color personalizado).
+  - Pestañas conectadas (**Medios** / **Efectos**) con borde de selección integrado al panel.
+  - Bloqueo de colisiones al arrastrar, mover en grupo o estirar bordes de clips dentro de la misma pista.
+  - Nuevos atajos (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+A`, `Esc`, `M`, `←`/`→` `±0.5s`, `Ctrl+←`/`→` inicio/final con scroll automático, `Ctrl++`/`-` zoom) y control con rueda del mouse (`±10s` y `Ctrl+Rueda` zoom).
   - Botón rojo para **cancelar exportación** en curso con diálogo de confirmación y bloqueo seguro de botones de generar subtítulos/exportar mientras hay procesos activos.
 - **Módulo de Efectos y Transiciones (Preview + Exportación FFmpeg):**
   - Pestaña **Efectos** modular con adición unitaria (`+`) por clip y tarjetas editables/eliminables en el Inspector (con soporte `Ctrl+Z` / `Ctrl+Y` y persistencia `.ccw`).

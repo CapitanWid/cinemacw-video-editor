@@ -92,6 +92,8 @@ export const App: React.FC = () => {
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const skipNextDirtyRef = useRef(false);
   const [canvasGuideEnabled, setCanvasGuideEnabled] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem('cinemacw:canvasGuide:v1');
@@ -173,6 +175,8 @@ export const App: React.FC = () => {
       setProjectPath(filePath);
       setMissingMediaPaths(missingMediaPaths);
       setMediaRefreshKey((k) => k + 1);
+      skipNextDirtyRef.current = true;
+      setIsDirty(false);
       resetHistory();
 
       if (missingMediaPaths.length > 0) {
@@ -185,23 +189,48 @@ export const App: React.FC = () => {
   );
 
   const handleSaveProject = useCallback(
-    async (forceDialog = false) => {
+    async (forceDialog = false): Promise<boolean> => {
       let targetPath = forceDialog ? null : projectPath;
       if (!targetPath) {
         const defaultName = projectPath
           ? projectPath.split(/[\\/]/).pop() || 'proyecto.ccw'
           : 'proyecto.ccw';
         targetPath = await window.electronAPI.saveProjectDialog(defaultName);
-        if (!targetPath) return;
+        if (!targetPath) return false;
       }
       await window.electronAPI.writeProjectFile(targetPath, buildProjectPayload());
       await window.electronAPI.clearAutosave();
       setProjectPath(targetPath);
+      setIsDirty(false);
       setSaveNotice('Guardado');
       window.setTimeout(() => setSaveNotice(null), 2000);
+      return true;
     },
     [projectPath, buildProjectPayload]
   );
+
+  // Marca cambios sin guardar y los sincroniza con el proceso principal para confirmar al cerrar
+  useEffect(() => {
+    if (skipNextDirtyRef.current) {
+      skipNextDirtyRef.current = false;
+      return;
+    }
+    const isEmptyInitial =
+      mediaItems.length === 0 &&
+      videoClips.length === 0 &&
+      audioClips.length === 0 &&
+      subtitles.length === 0 &&
+      tracks === INITIAL_TRACKS;
+    if (isEmptyInitial) {
+      setIsDirty(false);
+      return;
+    }
+    setIsDirty(true);
+  }, [mediaItems, tracks, videoClips, audioClips, subtitles]);
+
+  useEffect(() => {
+    window.electronAPI.setProjectDirty(isDirty);
+  }, [isDirty]);
 
   const handleOpenProject = useCallback(async () => {
     try {
@@ -355,6 +384,12 @@ export const App: React.FC = () => {
     const offOpenGuidePicker = window.electronAPI.onOpenCanvasGuidePicker(() => {
       setShowCanvasGuideModal(true);
     });
+    const offSaveAndClose = window.electronAPI.onSaveAndClose(async () => {
+      const saved = await handleSaveProject(false);
+      if (saved) {
+        window.electronAPI.confirmAppClose();
+      }
+    });
     return () => {
       offWhisper();
       offExport();
@@ -370,6 +405,7 @@ export const App: React.FC = () => {
       offSetGuideColor();
       offSetGuideWidth();
       offOpenGuidePicker();
+      offSaveAndClose();
     };
   }, [undo, redo, handleOpenProject, handleSaveProject, handleRefreshMedia, handleManualCheckUpdates]);
 

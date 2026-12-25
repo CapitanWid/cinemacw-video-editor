@@ -20,6 +20,8 @@ import type {
 const execFileAsync = promisify(execFile);
 
 let mainWindow: BrowserWindow | null = null;
+let hasUnsavedChanges = false;
+let forceCloseWindow = false;
 let activeWhisperProc: ChildProcess | null = null;
 let whisperCancelled = false;
 
@@ -236,19 +238,44 @@ function buildSpanishMenu() {
 }
 
 function createWindow() {
+  forceCloseWindow = false;
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1120,
     minHeight: 720,
     backgroundColor: '#0d1117',
-    title: 'CinemaCW — Editor de Video',
+    title: `CinemaCW v${app.getVersion()} — Editor de Video`,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: false,
     },
+  });
+
+  mainWindow.on('page-title-updated', (e) => {
+    e.preventDefault();
+  });
+
+  mainWindow.on('close', (e) => {
+    if (forceCloseWindow || !hasUnsavedChanges || !mainWindow) return;
+    e.preventDefault();
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question',
+      buttons: ['Guardar', 'No guardar', 'Cancelar'],
+      defaultId: 0,
+      cancelId: 2,
+      title: 'Guardar cambios',
+      message: '¿Deseas guardar el proyecto antes de cerrar CinemaCW?',
+      detail: 'Si sales sin guardar, se perderán los cambios realizados.',
+    });
+    if (choice === 1) {
+      forceCloseWindow = true;
+      mainWindow.close();
+    } else if (choice === 0) {
+      mainWindow.webContents.send('app:saveAndClose');
+    }
   });
 
   if (process.env.VITE_DEV_SERVER_URL || !app.isPackaged) {
@@ -272,6 +299,15 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+ipcMain.on('project:setDirty', (_event, dirty: boolean) => {
+  hasUnsavedChanges = Boolean(dirty);
+});
+
+ipcMain.on('app:confirmClose', () => {
+  forceCloseWindow = true;
+  mainWindow?.close();
 });
 
 app.on('before-quit', () => {

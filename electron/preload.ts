@@ -45,6 +45,9 @@ export interface ElectronAPI {
   onSetCanvasGuideColor: (cb: (color: string) => void) => () => void;
   onSetCanvasGuideWidth: (cb: (width: number) => void) => () => void;
   onOpenCanvasGuidePicker: (cb: () => void) => () => void;
+  setProjectDirty: (dirty: boolean) => void;
+  confirmAppClose: () => void;
+  onSaveAndClose: (cb: () => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -118,6 +121,13 @@ const api: ElectronAPI = {
     const handler = () => cb();
     ipcRenderer.on('menu:checkUpdates', handler);
     return () => ipcRenderer.removeListener('menu:checkUpdates', handler);
+  },
+  setProjectDirty: (dirty: boolean) => ipcRenderer.send('project:setDirty', dirty),
+  confirmAppClose: () => ipcRenderer.send('app:confirmClose'),
+  onSaveAndClose: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('app:saveAndClose', handler);
+    return () => ipcRenderer.removeListener('app:saveAndClose', handler);
   },
   onToggleCanvasGuide: (cb: (enabled: boolean) => void) => {
     const handler = (_: unknown, enabled: boolean) => cb(enabled);

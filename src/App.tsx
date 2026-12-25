@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, FolderOpen, Save, Upload } from 'lucide-react';
+import { Film, FolderOpen, Save, Upload, Wand2 } from 'lucide-react';
 import { CanvasGuideModal } from './components/CanvasGuideModal';
 import { EffectsPanel } from './components/EffectsPanel';
 import { ExportModal } from './components/ExportModal';
@@ -971,12 +971,20 @@ export const App: React.FC = () => {
           />
         ) : (
           <aside className="panel media-panel">
-            <div className="panel-header">
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <button className="btn btn-xs" onClick={() => setLeftTab('media')}>
+            <div className="panel-tabs-header">
+              <div className="panel-tabs-group">
+                <button
+                  type="button"
+                  className="panel-tab"
+                  onClick={() => setLeftTab('media')}
+                  title="Ir a Medios"
+                  aria-selected="false"
+                >
                   Medios
                 </button>
-                <h2 style={{ margin: 0 }}>Efectos</h2>
+                <button type="button" className="panel-tab active" aria-selected="true">
+                  <Wand2 size={13} /> Efectos
+                </button>
               </div>
             </div>
             <EffectsPanel selectedVideo={selectedVideo} onApplyEffect={handleApplyEffect} />

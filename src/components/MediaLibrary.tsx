@@ -62,20 +62,28 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
       onDragLeave={() => setDragOverFile(false)}
       onDrop={handleDropFiles}
     >
-      <div className="panel-header">
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <h2 style={{ margin: 0 }}>Medios</h2>
+      <div className="panel-tabs-header">
+        <div className="panel-tabs-group">
+          <button type="button" className="panel-tab active" aria-selected="true">
+            Medios
+          </button>
           {onSwitchToEffects && (
             <button
-              className="btn btn-xs"
+              type="button"
+              className="panel-tab"
               onClick={onSwitchToEffects}
               title="Ir a Efectos y Transiciones"
+              aria-selected="false"
             >
-              <Wand2 size={12} /> Efectos
+              <Wand2 size={13} /> Efectos
             </button>
           )}
         </div>
-        <button className="btn btn-primary btn-sm" onClick={onImport}>
+        <button
+          className="btn btn-primary btn-sm"
+          style={{ marginBottom: 5 }}
+          onClick={onImport}
+        >
           <Download size={14} /> Importar
         </button>
       </div>
